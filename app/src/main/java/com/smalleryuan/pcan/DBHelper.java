@@ -43,10 +43,16 @@ public class DBHelper {
     }
 
     public boolean exportLogsToText(File outputFile, long startMs, long endMs) {
+        return exportLogsToText(outputFile, startMs, endMs, null);
+    }
+
+    public boolean exportLogsToText(File outputFile, long startMs, long endMs,
+                                    LogExportUtil.ProgressListener listener) {
         long total = logRecordRepository.getCountBetween(startMs, endMs);
         return LogExportUtil.exportLogsStreaming(
                 outputFile, total,
-                (offset, limit) -> logRecordRepository.getRecordsBetweenPaginated(startMs, endMs, limit, offset)
+                (offset, limit) -> logRecordRepository.getRecordsBetweenPaginated(startMs, endMs, limit, offset),
+                listener
         );
     }
 

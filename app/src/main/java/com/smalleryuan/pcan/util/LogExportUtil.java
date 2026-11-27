@@ -33,6 +33,13 @@ public class LogExportUtil {
     }
 
     /**
+     * 导出进度回调：在后台导出线程上被调用，UI 层需自行切换到主线程更新界面
+     */
+    public interface ProgressListener {
+        void onProgress(int done, int total);
+    }
+
+    /**
      * 流式导出：分批查询分批写入，降低内存占用
      * @param outputFile 输出文件
      * @param total 总记录数
@@ -41,6 +48,15 @@ public class LogExportUtil {
      */
     public static boolean exportLogsStreaming(File outputFile, long total,
                                               BiFunction<Integer, Integer, List<LogRecordEntity>> batchLoader) {
+        return exportLogsStreaming(outputFile, total, batchLoader, null);
+    }
+
+    /**
+     * 流式导出（带进度回调）
+     */
+    public static boolean exportLogsStreaming(File outputFile, long total,
+                                              BiFunction<Integer, Integer, List<LogRecordEntity>> batchLoader,
+                                              ProgressListener listener) {
         if (total <= 0 || batchLoader == null) {
             Log.w(TAG, "No records to export or invalid loader");
             return false;
@@ -48,6 +64,8 @@ public class LogExportUtil {
         try (BufferedWriter writer = new BufferedWriter(new FileWriter(outputFile))) {
             writer.write("时间\tID\t类型\tDLC\t数据\n");
             int offset = 0;
+            int written = 0;
+            int totalInt = (int) total;
             while (offset < total) {
                 List<LogRecordEntity> batch = batchLoader.apply(offset, BATCH_SIZE);
                 if (batch == null || batch.isEmpty()) break;
@@ -55,6 +73,8 @@ public class LogExportUtil {
                     writer.write(formatLine(record));
                 }
                 offset += batch.size();
+                written += batch.size();
+                if (listener != null) listener.onProgress(written, totalInt);
             }
             return true;
         } catch (IOException e) {

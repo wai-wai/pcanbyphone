@@ -794,6 +794,37 @@ public class MainActivity extends AppCompatActivity {
         }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).show();
     }
 
+    private android.app.ProgressDialog exportProgressDialog;
+
+    /** 显示水平进度条导出对话框（UI 线程调用） */
+    private void showExportProgress(long total) {
+        dismissExportProgress();
+        android.app.ProgressDialog dlg = new android.app.ProgressDialog(this);
+        dlg.setTitle("导出日志");
+        dlg.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+        dlg.setMax((int) Math.max(total, 1));
+        dlg.setMessage("正在导出...");
+        dlg.setCancelable(false);
+        dlg.show();
+        exportProgressDialog = dlg;
+    }
+
+    private void updateExportProgress(int done, int total) {
+        android.app.ProgressDialog dlg = exportProgressDialog;
+        if (dlg == null) return;
+        int max = (int) Math.max(total, 1);
+        if (dlg.getMax() != max) dlg.setMax(max);
+        dlg.setProgress(done);
+        dlg.setMessage("正在导出 " + (total > 0 ? done * 100 / total : 0) + "% (" + done + "/" + total + ")");
+    }
+
+    private void dismissExportProgress() {
+        if (exportProgressDialog != null) {
+            try { exportProgressDialog.dismiss(); } catch (Exception ignored) {}
+            exportProgressDialog = null;
+        }
+    }
+
     private void exportLogsWithDateRange() {
         EditText etStartDate = findViewById(R.id.et_export_start_date);
         EditText etStartTime = findViewById(R.id.et_export_start_time);
@@ -832,9 +863,16 @@ public class MainActivity extends AppCompatActivity {
             String fileName = "pcan_log_" + startDate + "_to_" + endDate + ".csv";
             File outputFile = new File(downloadDir, fileName);
 
-            dbHelper.flushPendingLogs();
-            boolean success = dbHelper.exportLogsToText(outputFile, startMs, endMs);
+            long total = dbHelper.getLogsCount(startMs, endMs);
+            if (total <= 0) {
+                uiHandler.post(() -> Toast.makeText(this, "该时间段没有日志", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            uiHandler.post(() -> showExportProgress(total));
+            boolean success = dbHelper.exportLogsToText(outputFile, startMs, endMs, (done, t) ->
+                    uiHandler.post(() -> updateExportProgress(done, t)));
             uiHandler.post(() -> {
+                dismissExportProgress();
                 if (success) {
                     com.google.android.material.snackbar.Snackbar.make(functionPage,
                             "日志已导出: " + fileName, com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
@@ -1517,9 +1555,16 @@ public class MainActivity extends AppCompatActivity {
                         String fileName = "pcan_log_" + System.currentTimeMillis() + ".csv";
                         File outputFile = new File(downloadDir, fileName);
 
-                        dbHelper.flushPendingLogs();
-                        boolean success = dbHelper.exportLogsToText(outputFile, startTime, endTime);
+                        long total = dbHelper.getLogsCount(startTime, endTime);
+                        if (total <= 0) {
+                            uiHandler.post(() -> Toast.makeText(MainActivity.this, "该时间段没有日志", Toast.LENGTH_SHORT).show());
+                            return;
+                        }
+                        uiHandler.post(() -> showExportProgress(total));
+                        boolean success = dbHelper.exportLogsToText(outputFile, startTime, endTime, (done, t) ->
+                                uiHandler.post(() -> updateExportProgress(done, t)));
                         uiHandler.post(() -> {
+                            dismissExportProgress();
                             if (success) {
                                 // 使用 Snackbar 替代 Toast
                                 com.google.android.material.snackbar.Snackbar.make(
@@ -1732,10 +1777,17 @@ public class MainActivity extends AppCompatActivity {
                 String fileName = "pcan_log_" + System.currentTimeMillis() + ".csv";
                 File outputFile = new File(downloadDir, fileName);
 
-                dbHelper.flushPendingLogs();
-                boolean success = dbHelper.exportLogsToText(outputFile, currentStartMs[0], currentEndMs[0]);
-                
+                long total = dbHelper.getLogsCount(currentStartMs[0], currentEndMs[0]);
+                if (total <= 0) {
+                    uiHandler.post(() -> Toast.makeText(MainActivity.this, "该时间段没有日志", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                uiHandler.post(() -> showExportProgress(total));
+                boolean success = dbHelper.exportLogsToText(outputFile, currentStartMs[0], currentEndMs[0], (done, t) ->
+                        uiHandler.post(() -> updateExportProgress(done, t)));
+
                 uiHandler.post(() -> {
+                    dismissExportProgress();
                     if (success) {
                         // 使用 Snackbar 替代 Toast
                         com.google.android.material.snackbar.Snackbar.make(
@@ -1822,6 +1874,7 @@ public class MainActivity extends AppCompatActivity {
         stopPolling();
         deviceScanTimer.cancel();
         uiHandler.removeCallbacksAndMessages(null);
+        dismissExportProgress();
         executor.shutdownNow();
         dbExecutor.shutdown();
         queryExecutor.shutdown();
