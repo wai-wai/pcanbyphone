@@ -77,6 +77,7 @@ public class PCANUSB implements IPCANDevice {
     private static final int STLN_EXTENDED  = 0x20;
     private static final int STLN_RTR       = 0x10;
     private static final int STLN_INTERNAL  = 0x40;
+    private static final int STLN_WITH_TS   = 0x80;
     private static final int STLN_DLC_MASK  = 0x0F;
 
     // PCAN 帧格式码
@@ -84,6 +85,29 @@ public class PCANUSB implements IPCANDevice {
 
     // USB 原始数据/逐帧调试日志开关：高频收发时 StringBuilder+String.format 开销大，默认关闭
     private static final boolean USB_DEBUG = false;
+
+    // 协议诊断落盘文件（MainActivity 打开设备时设置）：记录 INTERNAL/DLC0 等可疑帧所在 USB 包的原始 hex
+    public static volatile java.io.File diagFile;
+
+    private static synchronized void diagAppend(String line) {
+        java.io.File f = diagFile;
+        if (f == null) return;
+        try (java.io.FileOutputStream fo = new java.io.FileOutputStream(f, true)) {
+            fo.write((System.currentTimeMillis() + "ms " + line + "\n").getBytes());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String bytesHex(byte[] b, int off, int len) {
+        char[] HEX = "0123456789ABCDEF".toCharArray();
+        StringBuilder sb = new StringBuilder(len * 3);
+        for (int i = 0; i < len; i++) {
+            if (i > 0) sb.append(' ');
+            int v = b[off + i] & 0xFF;
+            sb.append(HEX[v >>> 4]).append(HEX[v & 0x0F]);
+        }
+        return sb.toString();
+    }
 
     public static final int PEAK_VID = 0x0C72;
     public static final int PRODUCT_USB = 0x000C;
@@ -528,7 +552,12 @@ public class PCANUSB implements IPCANDevice {
 
         int before = rxQueue.size();
         int pos = 2;
+        int ts8 = 0;  // 包内时间戳计数：首帧 2B 完整基准，后续帧仅 1B 低 8 位（PEAK 协议）
+        boolean suspect = false;
+        String suspectWhy = null;
+        int suspectAt = -1;
         for (int i = 0; i < count && pos < len; i++) {
+            int frameStart = pos;
             int sl = buf[pos++] & 0xFF;
 
             boolean isInternal = (sl & STLN_INTERNAL) != 0;
@@ -546,15 +575,30 @@ public class PCANUSB implements IPCANDevice {
 
             // ============= INTERNAL 状态帧 =============
             if (isInternal) {
-                // 内部帧格式: Function(1B) + Number(1B) + Payload(DLC bytes)
-                // 需要跳过 2 + dlc 字节
-                if (USB_DEBUG) {
-                    Log.d(TAG, "INTERNAL frame skipped: func=0x" + String.format(Locale.US, "%02X", buf[pos] & 0xFF)
-                            + " num=0x" + String.format(Locale.US, "%02X", buf[pos+1] & 0xFF)
-                            + " dlc=" + dlc);
+                // PEAK pcan_usb.c：SL + Function(1B) + Number(1B) + 按 func 的 payload，
+                // SL bit7(0x80) 时带时间戳（同样受 ts8 计数影响）
+                int func = buf[pos] & 0xFF;
+                int p = pos + 2;
+                if ((sl & STLN_WITH_TS) != 0) {
+                    p += (ts8++ == 0) ? 2 : 1;
                 }
-                pos += 2 + dlc;  // 跳过 Function + Number + Payload
+                switch (func) {
+                    case 1: p += dlc; break;  // bus 错误状态: data[dlc]
+                    case 2: p += 2; break;    // analog value
+                    case 3: p += 1; break;    // bus load
+                    case 4: p += 2; break;    // 周期性时钟同步 (only timestamp, >1s 一次)
+                    default: p += dlc; break;
+                }
+                pos = Math.min(p, len);
                 continue;
+            }
+
+            if (dlc == 0 && !isRtr) {
+                suspect = true;
+                if (suspectWhy == null) {
+                    suspectWhy = "DLC0 sl=0x" + Integer.toHexString(sl);
+                    suspectAt = frameStart;
+                }
             }
 
             // ============= 普通 CAN 帧 =============
@@ -578,19 +622,26 @@ public class PCANUSB implements IPCANDevice {
             int canId = rawId & 0x7FFFFFFF;
 
             // 读取 TIMESTAMP (在ID之后, 数据之前)
-            if (pos + 2 > len) {
+            // PEAK pcan_usb.c 协议：每个 USB 包内第 1 帧时间戳为 2 字节完整基准，
+            // 同包内后续所有帧的时间戳仅 1 字节（低 8 位增量）——这是幽灵帧的根因
+            int tsLenF = (ts8++ == 0) ? 2 : 1;
+            if (pos + tsLenF > len) {
                 Log.w(TAG, "truncated at TIMESTAMP");
                 break;
             }
             int tsByte1 = buf[pos] & 0xFF;
-            int tsByte2 = buf[pos + 1] & 0xFF;
-            int timestamp = tsByte1 | (tsByte2 << 8);
-            pos += 2;
+            int timestamp = tsLenF == 2 ? (tsByte1 | (buf[pos + 1] & 0xFF) << 8) : tsByte1;
+            pos += tsLenF;
 
-            // 读取 CAN 数据
+            // 读取 CAN 数据（不足 dlc 字节说明包被截断，整帧丢弃，防止残余字节
+            // 在下次读取时被当作新帧解析出幽灵 ID）
+            if (!isRtr && pos + dlc > len) {
+                Log.w(TAG, "truncated at DATA, drop frame id=0x" + Integer.toHexString(canId));
+                break;
+            }
             byte[] data = new byte[dlc];
             if (!isRtr) {
-                for (int j = 0; j < dlc && pos < len; j++) {
+                for (int j = 0; j < dlc; j++) {
                     data[j] = buf[pos++];
                 }
             }
@@ -614,6 +665,10 @@ public class PCANUSB implements IPCANDevice {
                         + " dlc=" + dlc
                         + " data=" + sb.toString().trim());
             }
+        }
+        if (suspect) {
+            diagAppend("SUSPECT why=" + suspectWhy + " at=" + suspectAt + " len=" + len
+                    + " hex=" + bytesHex(buf, 0, len));
         }
         return rxQueue.size() - before;
     }

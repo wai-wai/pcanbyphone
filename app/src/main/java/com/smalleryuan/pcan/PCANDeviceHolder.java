@@ -40,6 +40,9 @@ public class PCANDeviceHolder {
         if (device == null && appContext != null) {
             device = new PCANUSB(appContext);
         }
+        if (device instanceof PCANUSB) {
+            PCANUSB.diagFile = new java.io.File(appContext.getExternalFilesDir(null), "pcan_diag.log");
+        }
         return device;
     }
 
