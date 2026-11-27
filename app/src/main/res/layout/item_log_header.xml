@@ -1,17 +1,17 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:padding="6dp"
-    android:background="#e8e8e8">
+    android:background="@color/bg_elevated">
 
     <TextView
         android:layout_width="35dp"
         android:layout_height="wrap_content"
         android:text="索引"
         android:textSize="11sp"
-        android:textColor="#666666"
+        android:textColor="@color/text_secondary"
         android:textStyle="bold"/>
 
     <TextView
@@ -19,7 +19,7 @@
         android:layout_height="wrap_content"
         android:text="时间"
         android:textSize="11sp"
-        android:textColor="#666666"
+        android:textColor="@color/text_secondary"
         android:textStyle="bold"/>
 
     <TextView
@@ -27,7 +27,7 @@
         android:layout_height="wrap_content"
         android:text="间隔"
         android:textSize="11sp"
-        android:textColor="#666666"
+        android:textColor="@color/text_secondary"
         android:textStyle="bold"
         android:gravity="right"/>
 
@@ -36,7 +36,7 @@
         android:layout_height="wrap_content"
         android:text="RX/TX"
         android:textSize="11sp"
-        android:textColor="#666666"
+        android:textColor="@color/text_secondary"
         android:textStyle="bold"
         android:gravity="center"/>
 
@@ -45,7 +45,7 @@
         android:layout_height="wrap_content"
         android:text="ID"
         android:textSize="11sp"
-        android:textColor="#666666"
+        android:textColor="@color/text_secondary"
         android:textStyle="bold"/>
 
     <TextView
@@ -53,7 +53,7 @@
         android:layout_height="wrap_content"
         android:text="长度"
         android:textSize="11sp"
-        android:textColor="#666666"
+        android:textColor="@color/text_secondary"
         android:textStyle="bold"
         android:gravity="right"/>
 
@@ -63,7 +63,7 @@
         android:layout_weight="1"
         android:text="数据"
         android:textSize="11sp"
-        android:textColor="#666666"
+        android:textColor="@color/text_secondary"
         android:textStyle="bold"
         android:layout_marginStart="4dp"/>
 </LinearLayout>

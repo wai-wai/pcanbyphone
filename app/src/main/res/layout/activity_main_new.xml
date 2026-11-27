@@ -1,9 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#f5f5f5">
+    android:background="@color/bg_page">
 
     <!-- 过滤器面板 -->
     <LinearLayout
@@ -88,7 +88,7 @@
                 android:layout_height="wrap_content"
                 android:text="未连接"
                 android:textSize="11sp"
-                android:textColor="#999999"
+                android:textColor="@color/text_secondary"
                 android:layout_marginStart="4dp"/>
             <Spinner
                 android:id="@+id/spinner_baudrate"
@@ -106,7 +106,7 @@
                 android:gravity="end"
                 android:text="全部"
                 android:textSize="11sp"
-                android:textColor="#333333"
+                android:textColor="@color/text_primary"
                 android:layout_marginStart="4dp"
                 android:visibility="gone"/>
         </LinearLayout>
@@ -149,7 +149,7 @@
                         android:layout_height="wrap_content"
                         android:text="RX"
                         android:textSize="10sp"
-                        android:textColor="#888888"
+                        android:textColor="@color/text_secondary"
                         android:layout_marginStart="2dp"/>
                     <TextView
                         android:id="@+id/tv_rx_count"
@@ -157,7 +157,7 @@
                         android:layout_height="wrap_content"
                         android:text="0"
                         android:textSize="12sp"
-                        android:textColor="#888888"
+                        android:textColor="@color/text_secondary"
                         android:layout_marginStart="4dp"/>
                 </LinearLayout>
                 <LinearLayout
@@ -176,7 +176,7 @@
                         android:layout_height="wrap_content"
                         android:text="TX"
                         android:textSize="10sp"
-                        android:textColor="#888888"
+                        android:textColor="@color/text_secondary"
                         android:layout_marginStart="2dp"/>
                     <TextView
                         android:id="@+id/tv_tx_count"
@@ -184,7 +184,7 @@
                         android:layout_height="wrap_content"
                         android:text="0"
                         android:textSize="12sp"
-                        android:textColor="#888888"
+                        android:textColor="@color/text_secondary"
                         android:layout_marginStart="4dp"/>
                 </LinearLayout>
             </LinearLayout>
@@ -230,14 +230,14 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#e0e0e0"/>
+            android:background="@color/divider"/>
 
         <LinearLayout
             android:id="@+id/log_header"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:background="#EEEEEE">
+            android:background="@color/bg_elevated">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -251,7 +251,7 @@
                     android:layout_height="wrap_content"
                     android:text="ID"
                     android:textSize="11sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:fontFamily="monospace"/>
 
@@ -261,7 +261,7 @@
                     android:layout_weight="1"
                     android:text="数据"
                     android:textSize="11sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:layout_marginStart="6dp"/>
             </LinearLayout>
@@ -279,7 +279,7 @@
                     android:layout_height="wrap_content"
                     android:text="#"
                     android:textSize="9sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"/>
 
                 <TextView
@@ -288,7 +288,7 @@
                     android:layout_height="wrap_content"
                     android:text="时间"
                     android:textSize="9sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:fontFamily="monospace"
                     android:layout_marginStart="2dp"/>
@@ -299,7 +299,7 @@
                     android:layout_height="wrap_content"
                     android:text="帧间隔"
                     android:textSize="9sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:fontFamily="monospace"
                     android:gravity="end"
@@ -311,7 +311,7 @@
                     android:layout_height="wrap_content"
                     android:text="次数"
                     android:textSize="9sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:fontFamily="monospace"
                     android:gravity="center"
@@ -322,7 +322,7 @@
                     android:layout_height="wrap_content"
                     android:text="类型"
                     android:textSize="9sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:gravity="center"
                     android:layout_marginStart="2dp"/>
@@ -332,7 +332,7 @@
                     android:layout_height="wrap_content"
                     android:text="长度"
                     android:textSize="9sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:fontFamily="monospace"
                     android:gravity="start"
@@ -343,7 +343,7 @@
                     android:layout_height="wrap_content"
                     android:text="RX/TX"
                     android:textSize="9sp"
-                    android:textColor="#666666"
+                    android:textColor="@color/text_secondary"
                     android:textStyle="bold"
                     android:gravity="center"
                     android:layout_marginStart="2dp"/>
@@ -353,7 +353,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#e0e0e0"/>
+            android:background="@color/divider"/>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/log_recycler"
@@ -371,14 +371,14 @@
         android:orientation="vertical"
         android:padding="16dp"
         android:visibility="gone"
-        android:background="#f5f5f5">
+        android:background="@color/bg_page">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="功能"
             android:textSize="18sp"
-            android:textColor="#666666"
+            android:textColor="@color/text_secondary"
             android:layout_marginBottom="16dp"/>
 
         <!-- 日志管理入口 -->
@@ -420,7 +420,7 @@
                         android:text="导出日志"
                         android:textSize="14sp"
                         android:textStyle="bold"
-                        android:textColor="#333333"/>
+                        android:textColor="@color/text_primary"/>
 
                     <!-- 日期选择 -->
                     <LinearLayout
@@ -434,7 +434,7 @@
                             android:layout_height="wrap_content"
                             android:text="开始日期:"
                             android:textSize="12sp"
-                            android:textColor="#666666"/>
+                            android:textColor="@color/text_secondary"/>
 
                         <EditText
                             android:id="@+id/et_export_start_date"
@@ -453,7 +453,7 @@
                             android:layout_height="wrap_content"
                             android:text="时间:"
                             android:textSize="12sp"
-                            android:textColor="#666666"
+                            android:textColor="@color/text_secondary"
                             android:layout_marginStart="8dp"/>
 
                         <EditText
@@ -478,7 +478,7 @@
                             android:layout_height="wrap_content"
                             android:text="结束日期:"
                             android:textSize="12sp"
-                            android:textColor="#666666"/>
+                            android:textColor="@color/text_secondary"/>
 
                         <EditText
                             android:id="@+id/et_export_end_date"
@@ -497,7 +497,7 @@
                             android:layout_height="wrap_content"
                             android:text="时间:"
                             android:textSize="12sp"
-                            android:textColor="#666666"
+                            android:textColor="@color/text_secondary"
                             android:layout_marginStart="8dp"/>
 
                         <EditText
@@ -537,7 +537,7 @@
                         android:text="当天日志预览"
                         android:textSize="14sp"
                         android:textStyle="bold"
-                        android:textColor="#333333"/>
+                        android:textColor="@color/text_primary"/>
 
                     <Button
                         android:id="@+id/btn_preview_logs"
@@ -565,14 +565,14 @@
                         android:text="日志清理"
                         android:textSize="14sp"
                         android:textStyle="bold"
-                        android:textColor="#333333"/>
+                        android:textColor="@color/text_primary"/>
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="警告：此操作不可恢复！"
                         android:textSize="11sp"
-                        android:textColor="#ff4444"
+                        android:textColor="@color/red"
                         android:layout_marginTop="4dp"/>
 
                     <Button
@@ -592,11 +592,15 @@
     </LinearLayout>
 
     <!-- 底部导航 -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider"/>
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:orientation="horizontal"
-        android:background="#333333"
+        android:background="@color/bg_surface"
         android:elevation="8dp">
         <Button
             android:id="@+id/btn_monitor"
@@ -605,8 +609,8 @@
             android:layout_weight="1"
             android:text="监控"
             android:textSize="15sp"
-            android:textColor="#2196F3"
-            android:background="#333333"/>
+            android:textColor="@color/blue"
+            android:background="@color/bg_surface"/>
         <Button
             android:id="@+id/btn_send_fab"
             android:layout_width="0dp"
@@ -614,8 +618,8 @@
             android:layout_weight="1"
             android:text="发送"
             android:textSize="15sp"
-            android:textColor="#FF9800"
-            android:background="#333333"/>
+            android:textColor="@color/orange"
+            android:background="@color/bg_surface"/>
         <Button
             android:id="@+id/btn_function"
             android:layout_width="0dp"
@@ -623,7 +627,7 @@
             android:layout_weight="1"
             android:text="功能"
             android:textSize="15sp"
-            android:textColor="#999999"
-            android:background="#333333"/>
+            android:textColor="@color/text_secondary"
+            android:background="@color/bg_surface"/>
     </LinearLayout>
 </LinearLayout>

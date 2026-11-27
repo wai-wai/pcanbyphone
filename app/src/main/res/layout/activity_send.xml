@@ -1,15 +1,15 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#f5f5f5">
+    android:background="@color/bg_page">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:orientation="horizontal"
-        android:background="#2196F3"
+        android:background="@color/bg_surface"
         android:padding="8dp"
         android:gravity="center_vertical">
 
@@ -33,11 +33,15 @@
 
         <Button
             android:id="@+id/btn_save_all"
-            android:layout_width="70dp"
+            android:layout_width="wrap_content"
             android:layout_height="36dp"
+            android:minWidth="70dp"
             android:text="保存"
             android:textSize="12sp"
             android:textColor="#ffffff"
+            android:paddingHorizontal="16dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:background="@drawable/bg_btn_orange"/>
     </LinearLayout>
 
@@ -45,7 +49,7 @@
         android:layout_width="match_parent"
         android:layout_height="40dp"
         android:orientation="horizontal"
-        android:background="#E3F2FD"
+        android:background="#1E3A5F"
         android:paddingHorizontal="8dp"
         android:gravity="center_vertical">
         <CheckBox
@@ -55,7 +59,7 @@
             android:text="全选定时发送"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="#1976D2"/>
+            android:textColor="@color/blue"/>
     </LinearLayout>
 
     <ScrollView
@@ -859,7 +863,7 @@
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:orientation="horizontal"
-        android:background="#333333"
+        android:background="@color/bg_surface"
         android:elevation="8dp">
         <Button
             android:id="@+id/btn_monitor"
@@ -868,8 +872,8 @@
             android:layout_weight="1"
             android:text="监控"
             android:textSize="15sp"
-            android:textColor="#999999"
-            android:background="#333333"/>
+            android:textColor="@color/text_secondary"
+            android:background="@color/bg_surface"/>
         <Button
             android:id="@+id/btn_send_fab"
             android:layout_width="0dp"
@@ -877,8 +881,8 @@
             android:layout_weight="1"
             android:text="发送"
             android:textSize="15sp"
-            android:textColor="#FF9800"
-            android:background="#333333"/>
+            android:textColor="@color/orange"
+            android:background="@color/bg_surface"/>
         <Button
             android:id="@+id/btn_function"
             android:layout_width="0dp"
@@ -886,7 +890,7 @@
             android:layout_weight="1"
             android:text="功能"
             android:textSize="15sp"
-            android:textColor="#999999"
-            android:background="#333333"/>
+            android:textColor="@color/text_secondary"
+            android:background="@color/bg_surface"/>
     </LinearLayout>
 </LinearLayout>

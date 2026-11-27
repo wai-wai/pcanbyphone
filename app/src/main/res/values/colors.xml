@@ -1,11 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="blue">#2196F3</color>
-    <color name="gray">#666666</color>
-    <color name="orange">#FF9800</color>
-    <color name="red">#F44336</color>
-    <color name="green">#4CAF50</color>
+    <!-- 深色工程主题调色板（参考 SavvyCAN / PCAN-View 等总线调试工具） -->
+    <!-- 背景层次 -->
+    <color name="bg_page">#0D1117</color>
+    <color name="bg_surface">#161B22</color>
+    <color name="bg_card">#1C2430</color>
+    <color name="bg_elevated">#232C38</color>
+    <color name="divider">#2D3742</color>
+
+    <!-- 文字层次 -->
+    <color name="text_primary">#E6EDF3</color>
+    <color name="text_secondary">#9AA5B1</color>
+    <color name="text_disabled">#6B7683</color>
+
+    <!-- 语义色（保留原名称，代码中引用不受影响） -->
+    <color name="blue">#3B82F6</color>
+    <color name="green">#4ADE80</color>
+    <color name="orange">#F59E0B</color>
+    <color name="red">#F87171</color>
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>
-    <color name="light_gray">#f5f5f5</color>
+    <color name="gray">#8B949E</color>
+    <color name="light_gray">#9AA5B1</color>
+
+    <!-- 徽章底色（半透明深色） -->
+    <color name="pill_rx_bg">#1F3D2B</color>
+    <color name="pill_tx_bg">#3D2E14</color>
+    <color name="pill_stale_bg">#3D1F22</color>
 </resources>
