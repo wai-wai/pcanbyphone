@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <CheckBox
+        android:id="@+id/cb_export_all"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="导出全部日志"
+        android:textSize="16sp"
+        android:checked="true"/>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="开始时间:"
+            android:textSize="14sp"
+            android:layout_marginRight="8dp"/>
+
+        <EditText
+            android:id="@+id/et_start_date"
+            android:layout_width="120dp"
+            android:layout_height="wrap_content"
+            android:hint="yyyy-MM-dd"
+            android:textSize="14sp"
+            android:inputType="date"/>
+
+        <EditText
+            android:id="@+id/et_start_time"
+            android:layout_width="100dp"
+            android:layout_height="wrap_content"
+            android:hint="HH:mm:ss"
+            android:textSize="14sp"
+            android:inputType="time"
+            android:layout_marginLeft="8dp"/>
+
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="8dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="结束时间:"
+            android:textSize="14sp"
+            android:layout_marginRight="8dp"/>
+
+        <EditText
+            android:id="@+id/et_end_date"
+            android:layout_width="120dp"
+            android:layout_height="wrap_content"
+            android:hint="yyyy-MM-dd"
+            android:textSize="14sp"
+            android:inputType="date"/>
+
+        <EditText
+            android:id="@+id/et_end_time"
+            android:layout_width="100dp"
+            android:layout_height="wrap_content"
+            android:hint="HH:mm:ss"
+            android:textSize="14sp"
+            android:inputType="time"
+            android:layout_marginLeft="8dp"/>
+
+    </LinearLayout>
+
+</LinearLayout>

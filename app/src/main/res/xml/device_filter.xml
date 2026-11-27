@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PCAN-Basic for Android: USB device filter.
+
+  IMPORTANT:
+    Both the vendor-id and product-id attributes are interpreted by
+    the Android framework as DECIMAL integers, not as hex. PEAK-System
+    uses 0x0C72 as the company USB vendor id. The product ids below
+    have all been pre-converted to decimal so that the
+    <intent-filter> for ACTION_USB_DEVICE_ATTACHED actually matches
+    the device on the bus.
+
+  Devices covered (hex pid -> decimal pid):
+    0x000C  PCAN-USB                    -> 12
+    0x000D  PCAN-USB Pro                -> 13
+    0x000E  PCAN-USB Pro (rev 2)        -> 14
+    0x0013  PCAN-USB Pro FD             -> 19
+    0x0014  PCAN-USB FD                 -> 20
+    0x0015  PCAN-USB X6                 -> 21
+    0x0016  PCAN-USB Microchip          -> 22
+    0x0017  PCAN-USB XL                 -> 23
+
+  We do not constrain the USB class / subclass / protocol here
+  because different PEAK firmware revisions report slightly
+  different values. The Java-side isPCANDevice() filter is the
+  authoritative check; the XML filter is only used by the system
+  to decide which app to auto-launch on plug-in.
+-->
+<resources>
+    <usb-device vendor-id="3186" product-id="12" />
+    <usb-device vendor-id="3186" product-id="13" />
+    <usb-device vendor-id="3186" product-id="14" />
+    <usb-device vendor-id="3186" product-id="19" />
+    <usb-device vendor-id="3186" product-id="20" />
+    <usb-device vendor-id="3186" product-id="21" />
+    <usb-device vendor-id="3186" product-id="22" />
+    <usb-device vendor-id="3186" product-id="23" />
+</resources>

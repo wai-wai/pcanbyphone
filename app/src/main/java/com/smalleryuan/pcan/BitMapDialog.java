@@ -1,0 +1,186 @@
+package com.smalleryuan.pcan;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.smalleryuan.pcan.entity.LogRecordEntity;
+
+import java.util.List;
+
+/**
+ * 位图弹窗：显示CAN报文的8x8位矩阵
+ * 最上面一行显示ID
+ * 左边一列显示bit0~bit7
+ * 中间是位矩阵表格
+ * 最下面一行显示报文数据
+ */
+public class BitMapDialog extends Dialog {
+
+    private TextView tvId;
+    private TextView tvData;
+    private LinearLayout[] rows = new LinearLayout[8];
+    private TextView[][] bitCells = new TextView[8][8]; // [bit行][字节列]
+
+    private int currentId;
+    private boolean currentIsExtended;
+    private String currentType; // "RX" or "TX"
+
+    // 用于实时刷新的监听
+    private MainActivity.DataUpdateListener dataUpdateListener;
+
+    public BitMapDialog(Context context) {
+        super(context);
+        setContentView(R.layout.dialog_bit_map);
+        setTitle("位图显示");
+
+        tvId = findViewById(R.id.tv_dialog_id);
+        tvData = findViewById(R.id.tv_dialog_data);
+
+        // 初始化8行位矩阵
+        int[] rowIds = {R.id.row_bit0, R.id.row_bit1, R.id.row_bit2, R.id.row_bit3,
+                        R.id.row_bit4, R.id.row_bit5, R.id.row_bit6, R.id.row_bit7};
+        for (int bit = 0; bit < 8; bit++) {
+            rows[bit] = findViewById(rowIds[bit]);
+            createBitRow(bit);
+        }
+
+        findViewById(R.id.btn_close).setOnClickListener(v -> dismiss());
+    }
+
+    /**
+     * 创建一行位矩阵（包含bit标签 + 8个单元格）
+     */
+    private void createBitRow(int bitIndex) {
+        // 左侧：bit标签
+        TextView label = new TextView(getContext());
+        label.setLayoutParams(new LinearLayout.LayoutParams(40, ViewGroup.LayoutParams.WRAP_CONTENT));
+        label.setText("B" + bitIndex);
+        label.setTextSize(12);
+        label.setTextColor(Color.parseColor("#666666"));
+        label.setGravity(Gravity.CENTER);
+        rows[bitIndex].addView(label);
+
+        // 8个单元格（对应8个字节）
+        for (int byteIndex = 0; byteIndex < 8; byteIndex++) {
+            TextView cell = new TextView(getContext());
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, 36, 1);
+            params.setMargins(2, 0, 2, 0);
+            cell.setLayoutParams(params);
+            cell.setTextSize(10);
+            cell.setTextColor(Color.WHITE);
+            cell.setGravity(Gravity.CENTER);
+            cell.setBackgroundColor(Color.parseColor("#CCCCCC")); // 默认灰色（无数据）
+            rows[bitIndex].addView(cell);
+            bitCells[bitIndex][byteIndex] = cell;
+        }
+    }
+
+    /**
+     * 设置显示的帧数据（LogItem版本，兼容旧代码）
+     */
+    public void setFrameData(LogItem item) {
+        this.currentId = item.id;
+        this.currentIsExtended = item.isExtended;
+        this.currentType = item.type;
+
+        updateIdDisplay();
+        updateDataDisplay(item.data, item.dlc);
+        updateBitMatrix(item.data, item.dlc);
+    }
+
+    /**
+     * 设置显示的帧数据（LogRecordEntity版本，Room + Paging使用）
+     */
+    public void setFrameData(LogRecordEntity entity) {
+        this.currentId = entity.frameId;
+        this.currentIsExtended = entity.isExtended;
+        this.currentType = entity.type;
+
+        updateIdDisplay();
+        updateDataDisplay(entity.data, entity.dlc);
+        updateBitMatrix(entity.data, entity.dlc);
+    }
+
+    /**
+     * 更新ID显示
+     */
+    private void updateIdDisplay() {
+        String idStr = currentIsExtended
+                ? String.format("0x%08X", currentId & 0xFFFFFFFFL)
+                : String.format("0x%03X", currentId & 0x7FF);
+        tvId.setText("ID: " + idStr + " [" + currentType + "]");
+    }
+
+    /**
+     * 更新数据显示
+     */
+    private void updateDataDisplay(byte[] data, int dlc) {
+        StringBuilder sb = new StringBuilder("Data: ");
+        if (data != null && dlc > 0) {
+            for (int i = 0; i < Math.min(dlc, 8); i++) {
+                sb.append(String.format("%02X ", data[i] & 0xFF));
+            }
+        } else {
+            sb.append("--");
+        }
+        tvData.setText(sb.toString().trim());
+    }
+
+    /**
+     * 更新位矩阵
+     * 矩阵结构：行=bit位(0-7)，列=字节(0-7)
+     * 每个单元格显示该字节在该bit位的值(0或1)
+     */
+    private void updateBitMatrix(byte[] data, int dlc) {
+        for (int byteIndex = 0; byteIndex < 8; byteIndex++) {
+            byte b = (data != null && byteIndex < dlc) ? data[byteIndex] : 0;
+            boolean hasData = (data != null && byteIndex < dlc);
+
+            for (int bit = 0; bit < 8; bit++) {
+                // bit0是最低位，对应LSB
+                int bitValue = (b >> bit) & 1;
+                TextView cell = bitCells[bit][byteIndex];
+
+                if (hasData) {
+                    cell.setText(String.valueOf(bitValue));
+                    // 1=绿色，0=红色
+                    cell.setBackgroundColor(bitValue == 1
+                            ? Color.parseColor("#4CAF50")  // 绿色
+                            : Color.parseColor("#F44336")); // 红色
+                } else {
+                    cell.setText("-");
+                    cell.setBackgroundColor(Color.parseColor("#CCCCCC")); // 灰色（无数据）
+                }
+            }
+        }
+    }
+
+    /**
+     * 刷新数据（用于实时更新）
+     */
+    public void refreshData(byte[] newData, int newDlc) {
+        updateDataDisplay(newData, newDlc);
+        updateBitMatrix(newData, newDlc);
+    }
+
+    /**
+     * 设置数据更新监听（用于实时刷新）
+     */
+    public void setDataUpdateListener(MainActivity.DataUpdateListener listener) {
+        this.dataUpdateListener = listener;
+    }
+
+    @Override
+    public void dismiss() {
+        if (dataUpdateListener != null) {
+            dataUpdateListener.onDialogClosed();
+        }
+        super.dismiss();
+    }
+}

@@ -1,0 +1,160 @@
+package com.smalleryuan.pcan.adapter;
+
+import android.content.Context;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.DiffUtil;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.smalleryuan.pcan.R;
+import com.smalleryuan.pcan.entity.LogRecordEntity;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogViewHolder> {
+    private List<LogRecordEntity> items = new ArrayList<>();
+    private OnItemClickListener clickListener;
+    private Context context;
+    // 仅在主线程 onBindViewHolder 中使用，SimpleDateFormat 非线程安全但此处单线程访问
+    private final java.text.SimpleDateFormat timeFormat =
+            new java.text.SimpleDateFormat("HH:mm:ss:SSS", java.util.Locale.US);
+
+    public LiveListAdapter(Context context) {
+        this.context = context;
+    }
+
+    public void submitList(List<LogRecordEntity> newItems) {
+        DiffUtil.DiffResult diffResult = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override
+            public int getOldListSize() {
+                return items.size();
+            }
+
+            @Override
+            public int getNewListSize() {
+                return newItems.size();
+            }
+
+            @Override
+            public boolean areItemsTheSame(int oldItemPosition, int newItemPosition) {
+                // 用 tempId 作为唯一标识（数据库写入前自增 id 都是 0）
+                return items.get(oldItemPosition).tempId == newItems.get(newItemPosition).tempId;
+            }
+
+            @Override
+            public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
+                LogRecordEntity oldItem = items.get(oldItemPosition);
+                LogRecordEntity newItem = newItems.get(newItemPosition);
+                return oldItem.frameId == newItem.frameId
+                        && oldItem.isExtended == newItem.isExtended
+                        && oldItem.dlc == newItem.dlc
+                        && oldItem.type.equals(newItem.type)
+                        && oldItem.count == newItem.count
+                        && oldItem.timestamp == newItem.timestamp
+                        && oldItem.interval == newItem.interval
+                        && oldItem.isStale == newItem.isStale
+                        && (oldItem.dataStr == null ? newItem.dataStr == null : oldItem.dataStr.equals(newItem.dataStr));
+            }
+        });
+
+        items = new ArrayList<>(newItems);
+        diffResult.dispatchUpdatesTo(this);
+    }
+
+    @NonNull
+    @Override
+    public LogViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(context).inflate(R.layout.item_log, parent, false);
+        return new LogViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull LogViewHolder holder, int position) {
+        LogRecordEntity item = items.get(position);
+        if (item == null) return;
+
+        holder.tvIndex.setText(String.valueOf(position + 1));
+        holder.tvTime.setText(formatTime(item.timestamp));
+        holder.tvInterval.setText(formatInterval(item.interval));
+        holder.tvCount.setText(item.count > 1 ? "x" + item.count : "-");
+        holder.tvType.setText(item.type);
+
+        int textColor;
+        int bgResId;
+        if (item.isStale) {
+            textColor = R.color.red;
+            bgResId = R.drawable.bg_stale_pill;
+        } else if ("TX".equals(item.type)) {
+            textColor = R.color.orange;
+            bgResId = R.drawable.bg_tx_pill;
+        } else {
+            textColor = R.color.green;
+            bgResId = R.drawable.bg_rx_pill;
+        }
+        holder.tvType.setTextColor(context.getColor(textColor));
+        holder.tvType.setBackgroundResource(bgResId);
+
+        holder.tvId.setText(formatId(item.frameId, item.isExtended));
+        holder.tvFrameType.setText(item.isExtended ? "EXT" : "STD");
+        holder.tvDlc.setText("LEN:" + item.dlc);
+        holder.tvData.setText(item.dataStr != null ? item.dataStr : "");
+
+        holder.itemView.setOnClickListener(v -> {
+            if (clickListener != null) {
+                clickListener.onItemClick(item, position);
+            }
+        });
+    }
+
+    @Override
+    public int getItemCount() {
+        return items.size();
+    }
+
+    public void setOnItemClickListener(OnItemClickListener listener) {
+        this.clickListener = listener;
+    }
+
+    public interface OnItemClickListener {
+        void onItemClick(LogRecordEntity item, int position);
+    }
+
+    private String formatTime(long timestamp) {
+        timeFormat.setTimeZone(java.util.TimeZone.getDefault());
+        return timeFormat.format(new java.util.Date(timestamp));
+    }
+
+    private String formatInterval(long interval) {
+        if (interval < 1000) {
+            return interval + "us";
+        } else {
+            return String.format("%.1fms", interval / 1000.0);
+        }
+    }
+
+    private String formatId(int id, boolean isExtended) {
+        return "0x" + Integer.toHexString(id).toUpperCase();
+    }
+
+    public static class LogViewHolder extends RecyclerView.ViewHolder {
+        TextView tvIndex, tvId, tvTime, tvInterval, tvCount, tvType, tvFrameType, tvDlc, tvData;
+
+        public LogViewHolder(@NonNull View itemView) {
+            super(itemView);
+            tvIndex = itemView.findViewById(R.id.tv_index);
+            tvId = itemView.findViewById(R.id.tv_id);
+            tvTime = itemView.findViewById(R.id.tv_time);
+            tvInterval = itemView.findViewById(R.id.tv_interval);
+            tvCount = itemView.findViewById(R.id.tv_count);
+            tvType = itemView.findViewById(R.id.tv_type);
+            tvFrameType = itemView.findViewById(R.id.tv_frame_type);
+            tvDlc = itemView.findViewById(R.id.tv_dlc);
+            tvData = itemView.findViewById(R.id.tv_data);
+        }
+    }
+}

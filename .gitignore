@@ -1,0 +1,35 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# 所有模块的构建产物（含 app/build）
+build/
+
+# 本地备份目录
+backup_*/
+
+# 第三方参考源码
+PCAN-Basic_Linux-5.0.0.1116/
+peak-linux-driver-9.1.0/
+
+# J1939 协议参考资料（本地保留，不入库）
+j1939/
+
+# 历史构建产物
+*.apk
+
+# IDE/工具本地文件
+.idea/
+.workbuddy/

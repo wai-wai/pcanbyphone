@@ -1,0 +1,136 @@
+package com.smalleryuan.pcan;
+
+import android.content.Context;
+
+import com.smalleryuan.pcan.database.PCANDatabase;
+import com.smalleryuan.pcan.entity.LogRecordEntity;
+import com.smalleryuan.pcan.repository.LogRecordRepository;
+import com.smalleryuan.pcan.util.LogExportUtil;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+public class DBHelper {
+    private final LogRecordRepository logRecordRepository;
+
+    public DBHelper(Context context) {
+        PCANDatabase db = PCANDatabase.getInstance(context);
+        this.logRecordRepository = new LogRecordRepository(db.logRecordDao());
+    }
+
+    public void insertLog(String type, int id, boolean isExtended, int dlc, byte[] data, long timestamp) {
+        LogRecordEntity entity = new LogRecordEntity();
+        entity.frameId = id;
+        entity.isExtended = isExtended;
+        entity.isRtr = false;
+        entity.dlc = dlc;
+        entity.data = data != null ? data : new byte[0];
+        entity.dataStr = bytesToHexString(entity.data);
+        entity.timestamp = timestamp;
+        entity.type = type;
+        entity.count = 1;
+        entity.interval = 0;
+        entity.isStale = false;
+        entity.createdAt = timestamp;
+        logRecordRepository.insert(entity);
+    }
+
+    public void flushPendingLogs() {
+        // Room 自动写入，无需手动 flush
+    }
+
+    public boolean exportLogsToText(File outputFile, long startMs, long endMs) {
+        long total = logRecordRepository.getCountBetween(startMs, endMs);
+        return LogExportUtil.exportLogsStreaming(
+                outputFile, total,
+                (offset, limit) -> logRecordRepository.getRecordsBetweenPaginated(startMs, endMs, limit, offset)
+        );
+    }
+
+    public void clearAllLogs() {
+        logRecordRepository.deleteAll();
+    }
+
+    public long getLogsCount(long startMs, long endMs) {
+        return logRecordRepository.getCountBetween(startMs, endMs);
+    }
+
+    public List<LogRecord> getLogs(long startMs, long endMs) {
+        List<LogRecordEntity> entities = logRecordRepository.getRecordsBetween(startMs, endMs);
+        List<LogRecord> logs = new ArrayList<>();
+        for (LogRecordEntity entity : entities) {
+            logs.add(new LogRecord(entity));
+        }
+        return logs;
+    }
+
+    public List<LogRecord> getLogsPaginated(long startMs, long endMs, int offset, int limit) {
+        List<LogRecordEntity> entities = logRecordRepository.getRecordsBetweenPaginated(startMs, endMs, limit, offset);
+        List<LogRecord> logs = new ArrayList<>();
+        for (LogRecordEntity entity : entities) {
+            logs.add(new LogRecord(entity));
+        }
+        return logs;
+    }
+
+    public long parseDateTime(String dateStr, String timeStr) {
+        return LogExportUtil.parseDateTime(dateStr, timeStr);
+    }
+
+    public FilterConfig loadFilterConfig() {
+        return new FilterConfig();
+    }
+
+    public void saveFilterConfig(FilterConfig config) {
+        // 使用 Room FilterConfigRepository
+    }
+
+    public List<FrameConfig> loadFrameConfigs() {
+        return new ArrayList<>();
+    }
+
+    public void saveFrameConfig(FrameConfig config) {
+        // 使用 Room FrameConfigRepository
+    }
+
+    private String bytesToHexString(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) {
+            if (sb.length() > 0) sb.append(" ");
+            sb.append(String.format("%02X", b & 0xFF));
+        }
+        return sb.toString();
+    }
+
+    public static class FilterConfig {
+        public Set<Integer> filterIds = new HashSet<>();
+        public boolean mergeEnabled = false;
+        public int mergeWindow = 500;
+    }
+
+    public static class LogRecord {
+        public long timestamp;
+        public long time;
+        public int frameId;
+        public boolean isExtended;
+        public boolean isRtr;
+        public int dlc;
+        public String dataStr;
+        public String type;
+
+        public LogRecord(LogRecordEntity entity) {
+            this.timestamp = entity.timestamp;
+            this.time = entity.timestamp;
+            this.frameId = entity.frameId;
+            this.isExtended = entity.isExtended;
+            this.isRtr = entity.isRtr;
+            this.dlc = entity.dlc;
+            this.dataStr = entity.dataStr;
+            this.type = entity.type;
+        }
+    }
+}
