@@ -10,8 +10,8 @@ android {
         applicationId = "com.smalleryuan.pcan"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.1"
+        versionCode = 2
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -27,6 +27,8 @@ android {
 
     buildTypes {
         release {
+            // 无独立签名配置时使用 debug 签名，保证 release 包可直接安装
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

@@ -128,8 +128,9 @@ public class PCANUSB implements IPCANDevice {
     private long hwBaseTicks;
     private long lastTickSampleMs;
     private long lastSuspectLogMs;
-    // 无头延续帧恢复用：记录包内上一帧的 ID 与时间
+    // 无头延续帧恢复用：记录包内上一帧的 ID、DLC 与时间
     private int lastFrameId;
+    private int lastFrameDlc;
     private long lastFrameWallUs;
 
     // RX 帧队列: USB 一次 bulkTransfer 可能返回多帧, 解码后入队, 由 read() 逐帧消费
@@ -586,13 +587,37 @@ public class PCANUSB implements IPCANDevice {
             boolean isRtr      = (sl & STLN_RTR) != 0;
             int dlc            = sl & STLN_DLC_MASK;
 
+            // 无头延续帧区判定（同 ID 连续帧场景，如升级包）：
+            // 解析失败点（DLC0/位冲突/DLC>8）若剩余字节恰为前帧 DLC 的整数倍，
+            // 判定为连续无头帧区（固件对 burst 同 ID 帧省略 SL+ID+TS，每帧仅剩 N 字节裸数据），
+            // 全部按前帧 ID+DLC 恢复；剩余不足或不对齐 → 回退默认帧结构检测。
+            // DLC>=4 才启用对齐判定（DLC<=2 时 %N 恒成立，误判率过高）
+            boolean invalidHere = (dlc == 0 && !isRtr) || (isInternal && (isExt || isRtr)) || dlc > 8;
+            int remainFromData = len - frameStart;
+            if (invalidHere && lastFrameId != 0 && lastFrameDlc >= 4
+                    && remainFromData >= lastFrameDlc && remainFromData % lastFrameDlc == 0) {
+                while (pos + lastFrameDlc <= len) {
+                    CANFrame cf = new CANFrame();
+                    cf.id = lastFrameId;
+                    cf.isExtended = (lastFrameId > 0x7FF);
+                    cf.isRtr = false;
+                    cf.dlc = lastFrameDlc;
+                    cf.data = new byte[lastFrameDlc];
+                    System.arraycopy(buf, pos, cf.data, 0, lastFrameDlc);
+                    cf.timestampUs = lastFrameWallUs;
+                    rxQueue.addLast(cf);
+                    pos += lastFrameDlc;
+                    lastFrameWallUs += 1;  // 保持时间单调
+                }
+                continue;
+            }
+
             // DLC=0 且非 RTR：
             // a) 带头帧 STD DLC0（00 FF 交界）→ 填充，停止本包解析；
-            // b) EXT DLC0（如 A0 00 00...）：固件对 burst 组内同 ID 连续帧省略 SL+ID+TS，
-            //    剩余 8 字节即前帧同 ID 的下一帧数据（如 C39 的 A0 态）→ 恢复为延续帧
+            // b) EXT DLC0（如 A0 00 00... 段）：burst 组末帧无头数据（剩余非 8 对齐时仅一段），
+            //    按前帧同 ID 恢复为延续帧
             if (dlc == 0 && !isRtr) {
                 if (isExt && pos + 8 <= len && lastFrameId != 0) {
-                    // 恢复无头延续帧：沿用上一帧的 ID/类型，数据取当前 8 字节
                     CANFrame cf = new CANFrame();
                     cf.id = lastFrameId;
                     cf.isExtended = true;
@@ -603,6 +628,8 @@ public class PCANUSB implements IPCANDevice {
                     cf.timestampUs = lastFrameWallUs;
                     rxQueue.addLast(cf);
                     pos += 8;
+                    lastFrameDlc = 8;
+                    lastFrameWallUs += 1;
                     continue;
                 }
                 suspect = true;
@@ -613,19 +640,13 @@ public class PCANUSB implements IPCANDevice {
                 break;
             }
 
-            // 结构性无效帧检测：固件在部分包尾省略帧头（只剩裸数据段）或带填充区，
-            // 这些字节会被误解析为帧（幽灵来源）。遇到无效组合立即停止本包解析。
-            if ((isInternal && (isExt || isRtr)) || dlc > 8) {
-                break;
-            }
-            if (dlc > 8) dlc = 8;
-
             // 调试日志：显示 SL 字节的位解析（高频路径，仅在 USB_DEBUG 时构建字符串）
             if (USB_DEBUG) {
                 Log.d(TAG, String.format(Locale.US,
                         "SL=0x%02X: internal=%b ext=%b rtr=%b dlc=%d",
                         sl, isInternal, isExt, isRtr, dlc));
             }
+            if (dlc > 8) dlc = 8;
 
             // ============= INTERNAL 状态帧 =============
             if (isInternal) {
@@ -735,6 +756,7 @@ public class PCANUSB implements IPCANDevice {
             f.timestampUs = frameWallUs;
             rxQueue.addLast(f);
             lastFrameId = f.id;
+            lastFrameDlc = f.dlc;
             lastFrameWallUs = frameWallUs;
 
             if (USB_DEBUG) {
