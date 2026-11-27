@@ -108,6 +108,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvHeaderCount;
     // 间隔和计数用 ConcurrentHashMap，后台线程可安全访问
     private final java.util.Map<String, Long> lastFrameNanos = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, Long> firstFrameUs = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, Integer> frameCounts = new java.util.concurrent.ConcurrentHashMap<>();
 
     // 数据库插入缓冲：批量插入，减少 PagingSource 失效频率，避免 UI 卡死
@@ -152,6 +153,7 @@ public class MainActivity extends AppCompatActivity {
                 if (entry.getValue() < staleCutoff) {
                     iter.remove();
                     frameCounts.remove(entry.getKey());
+                    firstFrameUs.remove(entry.getKey());
                     cleanedCount++;
                 }
             }
@@ -591,6 +593,7 @@ public class MainActivity extends AppCompatActivity {
             sessionStartTime = System.currentTimeMillis(); // 清空后重置会话开始时间
             frameCounts.clear(); // 清空计数
             lastFrameNanos.clear(); // 清空间隔时间
+            firstFrameUs.clear(); // 清空首帧时间
             pendingMergedUpdates.clear();
             mergedRefreshScheduled = false;
             uiHandler.removeCallbacks(mergedRefreshRunnable);
@@ -607,6 +610,7 @@ public class MainActivity extends AppCompatActivity {
             if (tvRxCount != null) tvRxCount.setText("0");
             if (tvTxCount != null) tvTxCount.setText("0");
             lastFrameNanos.clear();
+            firstFrameUs.clear();
             frameCounts.clear();
             // 清空非合并模式环形缓冲
             liveBuffer.clear();
@@ -1150,6 +1154,7 @@ public class MainActivity extends AppCompatActivity {
         // 清空之前的数据，重新开始
         frameCounts.clear();
         lastFrameNanos.clear();
+            firstFrameUs.clear();
         mergedItems.clear();
         liveBuffer.clear();
         tempIdGenerator.set(0);
@@ -1262,8 +1267,20 @@ public class MainActivity extends AppCompatActivity {
 
         // 用硬件时间戳计算间隔（ConcurrentHashMap，线程安全）
         Long lastUs = lastFrameNanos.get(tsKey);
-        long intervalUs = (lastUs != null) ? (timestampUs - lastUs) : 0L;
         lastFrameNanos.put(tsKey, timestampUs);
+
+        // 间隔显示用全程平均周期：(最新帧时间 - 首帧时间) / (次数-1)。
+        // XCAN 固件的时间戳是 USB 打包时刻而非总线接收时刻，且帧以 burst 方式批量发送，
+        // 单帧间隔和滑动平均都会严重失真；全程平均对打包节奏免疫，与 PCAN 参考软件
+        // 的"周期"列语义一致
+        Long firstUs = firstFrameUs.get(tsKey);
+        if (firstUs == null) {
+            firstFrameUs.put(tsKey, timestampUs);
+            firstUs = timestampUs;
+        }
+        long cnt = frameCounts.getOrDefault(tsKey, 0);
+        // 当前帧是第 cnt+1 帧，帧间间隔共 cnt 个
+        long intervalUs = cnt >= 1 ? (timestampUs - firstUs) / cnt : 0L;
 
         // 计数（ConcurrentHashMap，线程安全）
         Integer curCount = frameCounts.get(tsKey);
