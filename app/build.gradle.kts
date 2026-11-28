@@ -21,7 +21,8 @@ android {
             }
         }
         ndk {
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+            // 真机主流架构；x86/x86_64 仅模拟器需要，减小包体
+            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
         }
     }
 
@@ -29,7 +30,8 @@ android {
         release {
             // 无独立签名配置时使用 debug 签名，保证 release 包可直接安装
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

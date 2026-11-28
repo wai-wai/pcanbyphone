@@ -231,11 +231,20 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // 上次刷新时的缓冲版本号与 TX 过滤状态：无变化时跳过整轮刷新
+    private long lastLiveVersion = -1;
+    private boolean lastLiveShowTx = true;
+
     /**
      * 刷新非合并模式列表（取环形缓冲快照 + TX 过滤 + 滚动控制）
      */
     private void refreshLiveList() {
         if (mergeModeEnabled) return;
+        long ver = liveBuffer.version();
+        if (ver == lastLiveVersion && showTxEnabled == lastLiveShowTx) return;
+        lastLiveVersion = ver;
+        lastLiveShowTx = showTxEnabled;
+
         java.util.List<LogRecordEntity> snapshot = liveBuffer.snapshot();
 
         // TX 过滤
@@ -305,6 +314,8 @@ public class MainActivity extends AppCompatActivity {
 
     // 位图弹窗（用于实时刷新）
     private BitMapDialog bitMapDialog;
+    // RX 线程可读的弹窗活跃标志：弹窗关闭时跳过每帧 post，避免高帧率下消息洪泛
+    private volatile boolean bitmapDialogActive = false;
     private int trackingFrameId = -1; // 当前跟踪显示的帧ID
     private String trackingFrameType = ""; // "RX" or "TX"
 
@@ -703,7 +714,7 @@ public class MainActivity extends AppCompatActivity {
                     final byte[] finalData = finalDataCopy != null ? finalDataCopy : new byte[0];
                     uiHandler.post(() -> upsertMergedItem(finalFrameId, finalIsExtended, "TX",
                             finalCurCount, finalIntervalUs, nowMs,
-                            Math.min(finalDataLen, 8), finalData));
+                            Math.min(finalDataLen, 8), finalData, null));
                 }
 
                 LogRecordEntity entity = new LogRecordEntity();
@@ -1303,8 +1314,6 @@ public class MainActivity extends AppCompatActivity {
         long nowMs = System.currentTimeMillis();
         String tsKey = fId + "_" + (fExt ? "EXT" : "STD") + "_RX";
 
-        // 用硬件时间戳计算间隔（ConcurrentHashMap，线程安全）
-        Long lastUs = lastFrameNanos.get(tsKey);
         lastFrameNanos.put(tsKey, timestampUs);
 
         // 间隔显示用全程平均周期：(最新帧时间 - 首帧时间) / (次数-1)。
@@ -1316,34 +1325,25 @@ public class MainActivity extends AppCompatActivity {
             firstFrameUs.put(tsKey, timestampUs);
             firstUs = timestampUs;
         }
-        long cnt = frameCounts.getOrDefault(tsKey, 0);
-        // 当前帧是第 cnt+1 帧，帧间间隔共 cnt 个
-        long intervalUs = cnt >= 1 ? (timestampUs - firstUs) / cnt : 0L;
-
-        // 计数（ConcurrentHashMap，线程安全）
-        Integer curCount = frameCounts.get(tsKey);
-        if (curCount == null) curCount = 0;
-        curCount = curCount + 1;
+        Integer prevCountBoxed = frameCounts.get(tsKey);
+        int prevCount = prevCountBoxed == null ? 0 : prevCountBoxed;
+        // 当前帧是第 prevCount+1 帧，帧间间隔共 prevCount 个
+        long intervalUs = prevCount >= 1 ? (timestampUs - firstUs) / prevCount : 0L;
+        int curCount = prevCount + 1;
         frameCounts.put(tsKey, curCount);
 
-        // 合并模式：将更新 post 到 UI 线程，保证 mergedItems 只在 UI 线程访问
-        if (mergeModeEnabled) {
-            final int finalCurCount = curCount;
-            final long finalIntervalUs = intervalUs;
-            final byte[] finalData = fData != null ? fData : new byte[0];
-            uiHandler.post(() -> upsertMergedItem(fId, fExt, "RX",
-                    finalCurCount, finalIntervalUs, nowMs, fDlc, finalData));
-        }
+        // 每帧必做：数据 hex 只在 RX 线程算一次，UI 侧复用
+        byte[] safeData = fData != null ? fData : new byte[0];
+        String dataStr = bytesToHexString(safeData);
 
-        // 数据库仍然记录所有原始帧（非合并模式的显示需要）
         LogRecordEntity entity = new LogRecordEntity();
         entity.tempId = tempIdGenerator.incrementAndGet(); // 临时 ID，保证 DiffUtil 能区分不同帧
         entity.frameId = fId;
         entity.isExtended = fExt;
         entity.isRtr = false;
         entity.dlc = fDlc;
-        entity.data = fData != null ? fData : new byte[0];
-        entity.dataStr = bytesToHexString(entity.data);
+        entity.data = safeData;
+        entity.dataStr = dataStr;
         entity.timestamp = nowMs;
         entity.type = "RX";
         entity.count = curCount;
@@ -1352,15 +1352,21 @@ public class MainActivity extends AppCompatActivity {
         entity.isMerged = mergeModeEnabled;
         entity.createdAt = nowMs;
 
+        // 合并模式：将更新 post 到 UI 线程，保证 mergedItems 只在 UI 线程访问
+        if (mergeModeEnabled) {
+            final String finalDataStr = dataStr;
+            uiHandler.post(() -> upsertMergedItem(fId, fExt, "RX",
+                    curCount, intervalUs, nowMs, fDlc, safeData, finalDataStr));
+        }
+
         enqueueInsert(entity);
         // 写入非合并模式环形缓冲
         liveBuffer.add(entity);
 
-        // 位图弹窗实时刷新（UI操作，必须post到主线程）
-        final byte[] finalFData = fData;
-        uiHandler.post(() -> {
-            refreshBitMapDialogIfNeeded(fId, "RX", finalFData, fDlc);
-        });
+        // 位图弹窗实时刷新（UI操作，必须post到主线程）；弹窗未打开时直接跳过，避免高帧率下消息洪泛
+        if (bitmapDialogActive) {
+            uiHandler.post(() -> refreshBitMapDialogIfNeeded(fId, "RX", safeData, fDlc));
+        }
     }
 
     /**
@@ -1369,7 +1375,7 @@ public class MainActivity extends AppCompatActivity {
      */
     private void upsertMergedItem(int frameId, boolean isExtended, String type,
                                   int count, long intervalUs, long nowMs,
-                                  int dlc, byte[] data) {
+                                  int dlc, byte[] data, String dataStr) {
         String mergedKey = MergedItem.makeKey(frameId, isExtended, type);
         MergedItem merged = mergedItems.get(mergedKey);
         boolean isNewItem = (merged == null);
@@ -1385,7 +1391,7 @@ public class MainActivity extends AppCompatActivity {
         merged.timestamp = nowMs;
         merged.dlc = dlc;
         merged.data = data;
-        merged.dataStr = bytesToHexString(merged.data);
+        merged.dataStr = dataStr != null ? dataStr : bytesToHexString(data != null ? data : new byte[0]);
         merged.isStale = false;
         mergedItems.put(mergedKey, merged);
 
@@ -1416,9 +1422,12 @@ public class MainActivity extends AppCompatActivity {
         bitMapDialog.setDataUpdateListener(() -> {
             trackingFrameId = -1;
             trackingFrameType = "";
+            bitmapDialogActive = false;
             bitMapDialog = null;
         });
+        bitMapDialog.setOnDismissListener(d -> bitmapDialogActive = false);
         bitMapDialog.show();
+        bitmapDialogActive = true;
     }
 
     /**
@@ -1447,9 +1456,12 @@ public class MainActivity extends AppCompatActivity {
         bitMapDialog.setDataUpdateListener(() -> {
             trackingFrameId = -1;
             trackingFrameType = "";
+            bitmapDialogActive = false;
             bitMapDialog = null;
         });
+        bitMapDialog.setOnDismissListener(d -> bitmapDialogActive = false);
         bitMapDialog.show();
+        bitmapDialogActive = true;
     }
 
     /**

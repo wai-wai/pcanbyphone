@@ -29,7 +29,29 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
     }
 
     public void submitList(List<LogRecordEntity> newItems) {
-        DiffUtil.DiffResult diffResult = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+        int oldSize = items.size();
+        int newSize = newItems.size();
+
+        // 快路径：新列表前缀与旧列表完全一致（环形缓冲未溢出的追加场景），
+        // 只需插入新增部分，跳过主线程上 O(n²) 的 DiffUtil 计算
+        if (oldSize > 0 && newSize > oldSize) {
+            boolean appendOnly = true;
+            for (int i = 0; i < oldSize; i++) {
+                if (items.get(i) != newItems.get(i)) {
+                    appendOnly = false;
+                    break;
+                }
+            }
+            if (appendOnly) {
+                for (int i = oldSize; i < newSize; i++) {
+                    items.add(newItems.get(i));
+                }
+                notifyItemRangeInserted(oldSize, newSize - oldSize);
+                return;
+            }
+        }
+
+        DiffUtil.Callback diffCallback = new DiffUtil.Callback() {
             @Override
             public int getOldListSize() {
                 return items.size();
@@ -60,7 +82,8 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
                         && oldItem.isStale == newItem.isStale
                         && (oldItem.dataStr == null ? newItem.dataStr == null : oldItem.dataStr.equals(newItem.dataStr));
             }
-        });
+        };
+        DiffUtil.DiffResult diffResult = DiffUtil.calculateDiff(diffCallback);
 
         items = new ArrayList<>(newItems);
         diffResult.dispatchUpdatesTo(this);
