@@ -21,8 +21,8 @@ android {
             }
         }
         ndk {
-            // 真机主流架构；x86/x86_64 仅模拟器需要，减小包体
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
+            // arm64/arm32 真机 + x86_64 模拟器（x86 32 位已淘汰）
+            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86_64"))
         }
     }
 
