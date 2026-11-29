@@ -60,6 +60,16 @@ public class DBHelper {
         logRecordRepository.deleteAll();
     }
 
+    /** 批量插入原始日志记录（唯一入口，MainActivity 不再直接持有 LogRecordRepository） */
+    public void insertAll(List<LogRecordEntity> entities) {
+        logRecordRepository.insertAll(entities);
+    }
+
+    /** 删除指定时间之前的旧记录，返回删除条数 */
+    public int deleteOldRecords(long beforeTime) {
+        return logRecordRepository.deleteOldRecords(beforeTime);
+    }
+
     public long getLogsCount(long startMs, long endMs) {
         return logRecordRepository.getCountBetween(startMs, endMs);
     }
