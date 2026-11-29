@@ -3,8 +3,6 @@ package com.smalleryuan.pcan.repository;
 import com.smalleryuan.pcan.dao.FilterConfigDao;
 import com.smalleryuan.pcan.entity.FilterConfigEntity;
 
-import java.util.HashSet;
-import java.util.Set;
 
 public class FilterConfigRepository {
     private final FilterConfigDao filterConfigDao;
@@ -36,30 +34,14 @@ public class FilterConfigRepository {
         }
     }
 
-    public Set<Integer> getFilterIds() {
-        FilterConfigEntity config = getConfig();
-        Set<Integer> ids = new HashSet<>();
-        if (config.filterIds != null && !config.filterIds.isEmpty()) {
-            String[] parts = config.filterIds.split(",");
-            for (String part : parts) {
-                try {
-                    ids.add(Integer.parseInt(part.trim(), 16));
-                } catch (NumberFormatException e) {
-                    // ignore invalid id
-                }
-            }
-        }
-        return ids;
+    /** 过滤表达式原文，支持精确ID、范围(100-1FF)、掩码(300:7F0) */
+    public String getFilterText() {
+        return getConfig().filterIds;
     }
 
-    public void setFilterIds(Set<Integer> ids) {
+    public void setFilterText(String text) {
         FilterConfigEntity config = getConfig();
-        StringBuilder sb = new StringBuilder();
-        for (int id : ids) {
-            if (sb.length() > 0) sb.append(",");
-            sb.append(String.format("%03X", id));
-        }
-        config.filterIds = sb.toString();
+        config.filterIds = text == null ? "" : text;
         saveConfig(config);
     }
 

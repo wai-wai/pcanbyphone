@@ -318,7 +318,8 @@ public class MainActivity extends AppCompatActivity {
     private int trackingFrameId = -1; // 当前跟踪显示的帧ID
     private String trackingFrameType = ""; // "RX" or "TX"
 
-    private final Set<Integer> filterIds = ConcurrentHashMap.newKeySet();
+    // CAN ID 过滤器：精确/范围/掩码规则，解析与匹配线程安全（热路径无锁）
+    private final com.smalleryuan.pcan.filter.CanIdFilter idFilter = new com.smalleryuan.pcan.filter.CanIdFilter();
 
     // 设备通过 PCANDeviceHolder.setSelectedDevice() 在启动前注入，
     // MainActivity.onCreate() 会自动读取并打开，无需通过此方法传递。
@@ -360,21 +361,15 @@ public class MainActivity extends AppCompatActivity {
 
         // 在后台线程加载过滤器配置，避免主线程阻塞
         executor.execute(() -> {
-            Set<Integer> savedFilterIds = filterConfigRepository.getFilterIds();
+            String savedFilterText = filterConfigRepository.getFilterText();
             boolean savedMergeEnabled = filterConfigRepository.isMergeEnabled();
             uiHandler.post(() -> {
-                filterIds.clear();
-                filterIds.addAll(savedFilterIds);
-
-                StringBuilder idsStr = new StringBuilder();
-                for (int id : filterIds) {
-                    if (idsStr.length() > 0) idsStr.append(", ");
-                    idsStr.append(String.format("%03X", id));
-                }
-                etFilterIds.setText(idsStr.toString());
+                etFilterIds.setText(savedFilterText == null ? "" : savedFilterText);
+                idFilter.parse(savedFilterText);
                 mergeModeEnabled = savedMergeEnabled;
                 cbMergeFrames.setChecked(savedMergeEnabled);
-                tvFilterStatus.setText(filterIds.isEmpty() ? "过滤: 全部" : "过滤: " + filterIds.size() + "个ID");
+                int ruleCount = idFilter.ruleCount();
+                tvFilterStatus.setText(ruleCount == 0 ? "过滤: 全部" : "过滤: " + ruleCount + "条规则");
             });
         });
 
@@ -973,49 +968,38 @@ public class MainActivity extends AppCompatActivity {
 
     private void applyFilter() {
         String filterText = etFilterIds.getText().toString().trim();
-        filterIds.clear();
-
-        if (!filterText.isEmpty()) {
-            String[] parts = filterText.split("[,，\\s]+");
-            for (String part : parts) {
-                part = part.trim();
-                if (!part.isEmpty()) {
-                    try {
-                        int id = Integer.parseInt(part, 16);
-                        filterIds.add(id);
-                    } catch (NumberFormatException e) {
-                        Toast.makeText(this, "无效ID: " + part, Toast.LENGTH_SHORT).show();
-                    }
-                }
-            }
+        java.util.List<String> invalid = idFilter.parse(filterText);
+        if (!invalid.isEmpty()) {
+            Toast.makeText(this, "无效条目(忽略): " + String.join(" ", invalid), Toast.LENGTH_LONG).show();
         }
 
-        tvFilterStatus.setText(filterIds.isEmpty() ? "过滤: 全部" : "过滤: " + filterIds.size() + "个ID");
-        Toast.makeText(this, filterIds.isEmpty() ? "已取消过滤" : "已应用 " + filterIds.size() + " 个ID过滤", Toast.LENGTH_SHORT).show();
+        int ruleCount = idFilter.ruleCount();
+        tvFilterStatus.setText(ruleCount == 0 ? "过滤: 全部" : "过滤: " + ruleCount + "条规则");
+        Toast.makeText(this, ruleCount == 0 ? "已取消过滤" : "已应用 " + ruleCount + " 条过滤规则", Toast.LENGTH_SHORT).show();
+        lastLiveVersion = -1; // 强制列表按新规则刷新
 
-        saveFilterConfig();
+        saveFilterConfig(filterText);
     }
 
     private void clearFilter() {
-        filterIds.clear();
+        idFilter.parse("");
         etFilterIds.setText("");
         tvFilterStatus.setText("过滤: 全部");
+        lastLiveVersion = -1;
         Toast.makeText(this, "已清除过滤", Toast.LENGTH_SHORT).show();
-        saveFilterConfig();
+        saveFilterConfig("");
     }
 
-    private void saveFilterConfig() {
-        final Set<Integer> ids = ConcurrentHashMap.newKeySet();
-        ids.addAll(filterIds);
+    private void saveFilterConfig(String filterText) {
         final boolean mergeEnabled = cbMergeFrames.isChecked();
         dbExecutor.execute(() -> {
-            filterConfigRepository.setFilterIds(ids);
+            filterConfigRepository.setFilterText(filterText);
             filterConfigRepository.setMergeEnabled(mergeEnabled);
         });
     }
 
     private boolean matchesFilter(int id) {
-        return filterIds.isEmpty() || filterIds.contains(id);
+        return idFilter.matches(id);
     }
 
     private void togglePause() {
