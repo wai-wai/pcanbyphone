@@ -27,6 +27,13 @@ public class BitMapDialog extends Dialog {
     private LinearLayout[] rows = new LinearLayout[8];
     private TextView[][] bitCells = new TextView[8][8]; // [bit行][字节列]
 
+    // 实时曲线：selectedByte >= 0 时收集该字节值（0~255）
+    private com.smalleryuan.pcan.view.CurveView curveView;
+    private LinearLayout curveSelector;
+    private TextView curveTitle;
+    private final TextView[] selectorChips = new TextView[8];
+    private int selectedByte = -1;
+
     private int currentId;
     private boolean currentIsExtended;
     private String currentType; // "RX" or "TX"
@@ -41,6 +48,9 @@ public class BitMapDialog extends Dialog {
 
         tvId = findViewById(R.id.tv_dialog_id);
         tvData = findViewById(R.id.tv_dialog_data);
+        curveView = findViewById(R.id.curve_view);
+        curveSelector = findViewById(R.id.ll_curve_selector);
+        curveTitle = findViewById(R.id.tv_curve_title);
 
         // 初始化8行位矩阵
         int[] rowIds = {R.id.row_bit0, R.id.row_bit1, R.id.row_bit2, R.id.row_bit3,
@@ -54,7 +64,7 @@ public class BitMapDialog extends Dialog {
     }
 
     /**
-     * 创建一行位矩阵（包含bit标签 + 8个单元格）
+     * 创建一行位矩阵（包含bit标签 + 8个单元格），单元格按列点击可选字节看曲线
      */
     private void createBitRow(int bitIndex) {
         // 左侧：bit标签
@@ -68,6 +78,7 @@ public class BitMapDialog extends Dialog {
 
         // 8个单元格（对应8个字节）
         for (int byteIndex = 0; byteIndex < 8; byteIndex++) {
+            final int col = byteIndex;
             TextView cell = new TextView(getContext());
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, 36, 1);
             params.setMargins(2, 0, 2, 0);
@@ -76,9 +87,59 @@ public class BitMapDialog extends Dialog {
             cell.setTextColor(Color.WHITE);
             cell.setGravity(Gravity.CENTER);
             cell.setBackgroundColor(Color.parseColor("#CCCCCC")); // 默认灰色（无数据）
+            cell.setOnClickListener(v -> selectByte(col));
             rows[bitIndex].addView(cell);
             bitCells[bitIndex][byteIndex] = cell;
         }
+    }
+
+    /**
+     * 选择/取消选择一个字节，显示其实时值曲线
+     */
+    private void selectByte(int byteIndex) {
+        if (selectedByte == byteIndex) {
+            selectedByte = -1; // 再次点击同一字节 = 取消
+        } else {
+            selectedByte = byteIndex;
+        }
+        refreshCurveVisibility();
+        if (selectedByte >= 0) {
+            curveView.clear();
+            curveTitle.setText(String.format("字节 B%d 实时值曲线（0~255）", selectedByte));
+        }
+    }
+
+    private void refreshCurveVisibility() {
+        boolean show = selectedByte >= 0;
+        curveSelector.setVisibility(show ? View.VISIBLE : View.GONE);
+        curveTitle.setVisibility(show ? View.VISIBLE : View.GONE);
+        curveView.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (curveSelector.getChildCount() == 0) {
+            for (int i = 0; i < 8; i++) {
+                TextView chip = new TextView(getContext());
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp2px(26), 1);
+                params.setMargins(dp2px(2), 0, dp2px(2), 0);
+                chip.setLayoutParams(params);
+                chip.setText("B" + i);
+                chip.setTextSize(11);
+                chip.setGravity(Gravity.CENTER);
+                final int idx = i;
+                chip.setOnClickListener(v -> selectByte(idx));
+                curveSelector.addView(chip);
+                selectorChips[i] = chip;
+            }
+        }
+        for (int i = 0; i < 8; i++) {
+            boolean selected = (i == selectedByte);
+            selectorChips[i].setBackgroundColor(selected
+                    ? Color.parseColor("#2196F3")
+                    : Color.parseColor("#424242"));
+            selectorChips[i].setTextColor(selected ? Color.WHITE : Color.parseColor("#BBBBBB"));
+        }
+    }
+
+    private int dp2px(int v) {
+        return Math.round(v * getContext().getResources().getDisplayMetrics().density);
     }
 
     /**
@@ -167,6 +228,9 @@ public class BitMapDialog extends Dialog {
     public void refreshData(byte[] newData, int newDlc) {
         updateDataDisplay(newData, newDlc);
         updateBitMatrix(newData, newDlc);
+        if (selectedByte >= 0 && newData != null && selectedByte < newDlc) {
+            curveView.addValue(newData[selectedByte] & 0xFF);
+        }
     }
 
     /**
