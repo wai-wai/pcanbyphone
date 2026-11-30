@@ -386,6 +386,7 @@ public class MainActivity extends AppCompatActivity {
         initSidebar();
         initDebugPage();
         initFunctionPage();
+        initDebugFrameInjector();
 
         if (getIntent().getBooleanExtra("open_function", false)) {
             showFunctionPage();
@@ -851,6 +852,67 @@ public class MainActivity extends AppCompatActivity {
         uiHandler.post(() -> {
             refreshBitMapDialogIfNeeded(finalFrameId, "TX", finalDataCopy, finalDataLen);
         });
+    }
+
+    /**
+     * 调试构建专用：广播注入 RX 帧（模拟器无 USB 设备时验证 UI/协议路径，release 构建为空操作）。
+     * 用法：
+     * adb shell am broadcast -a com.smalleryuan.pcan.DEBUG_INJECT \
+     *   --es id "0CF00400" --es data "0102030405060708" --ei count 5 --ei interval_ms 100
+     * id 为 16 进制 CAN ID（默认按扩展帧注入，std=true 时按标准帧）；
+     * data 为 16 进制数据（可含空格）；count 缺省 1；interval_ms 缺省 100。
+     */
+    private void initDebugFrameInjector() {
+        // debug 构建（FLAG_DEBUGGABLE）才注册注入器，release 构建为空操作
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        android.content.BroadcastReceiver receiver = new android.content.BroadcastReceiver() {
+            private final java.util.concurrent.ExecutorService injector =
+                    java.util.concurrent.Executors.newSingleThreadExecutor();
+
+            @Override
+            public void onReceive(android.content.Context context, android.content.Intent intent) {
+                if (!"com.smalleryuan.pcan.DEBUG_INJECT".equals(intent.getAction())) return;
+                String idHex = intent.getStringExtra("id");
+                if (idHex == null || idHex.isEmpty()) return;
+                try {
+                    final int id = (int) Long.parseLong(idHex.trim().replace("0x", "").replace("0X", ""), 16);
+                    final boolean ext = !intent.getBooleanExtra("std", false);
+                    final byte[] data = parseDebugHex(intent.getStringExtra("data"));
+                    final int dlc = data.length;
+                    final int count = Math.max(1, intent.getIntExtra("count", 1));
+                    final long intervalMs = Math.max(0, intent.getIntExtra("interval_ms", 100));
+                    final long tsBase = System.currentTimeMillis() * 1000;
+                    injector.execute(() -> {
+                        for (int i = 0; i < count; i++) {
+                            processReceivedFrame(id, ext, dlc, data, tsBase + i * intervalMs * 1000, true);
+                            if (intervalMs > 0) {
+                                try {
+                                    Thread.sleep(intervalMs);
+                                } catch (InterruptedException e) {
+                                    return;
+                                }
+                            }
+                        }
+                    });
+                } catch (NumberFormatException e) {
+                    Log.w(TAG, "debug inject: bad id " + idHex);
+                }
+            }
+        };
+        androidx.core.content.ContextCompat.registerReceiver(this, receiver,
+                new android.content.IntentFilter("com.smalleryuan.pcan.DEBUG_INJECT"),
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
+    }
+
+    private static byte[] parseDebugHex(String hex) {
+        if (hex == null) return new byte[0];
+        String s = hex.replace(" ", "").replace("0x", "").replace("0X", "");
+        if (s.length() % 2 != 0) s = "0" + s;
+        byte[] out = new byte[s.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(s.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
     }
 
     private void initFunctionPage() {
