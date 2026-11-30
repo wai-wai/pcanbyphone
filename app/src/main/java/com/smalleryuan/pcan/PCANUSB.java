@@ -128,10 +128,8 @@ public class PCANUSB implements IPCANDevice {
     private long hwBaseTicks;
     private long lastTickSampleMs;
     private long lastSuspectLogMs;
-    // 无头延续帧恢复用：记录包内上一帧的 ID、DLC 与时间
-    private int lastFrameId;
-    private int lastFrameDlc;
-    private long lastFrameWallUs;
+    // Count 内残留段特征帧（如 08 09 00 00... 误读为 STD ID=0）过滤计数
+    private long residueFilteredCount;
 
     // RX 帧队列: USB 一次 bulkTransfer 可能返回多帧, 解码后入队, 由 read() 逐帧消费
     private final java.util.LinkedList<CANFrame> rxQueue = new java.util.LinkedList<>();
@@ -303,7 +301,7 @@ public class PCANUSB implements IPCANDevice {
         // 重置硬件时间戳基准（tick 计数随设备打开重新开始）
         hwTsInit = false;
         tickWrapCount = 0;
-        lastFrameId = 0;
+        residueFilteredCount = 0;
 
         // 重新注册广播接收器（close() 时已注销，保证权限回调和拔出检测继续工作）
         registerReceiver();
@@ -556,11 +554,28 @@ public class PCANUSB implements IPCANDevice {
     }
 
     /**
-     * 解码一包 USB 数据中的所有帧，全部入队到 rxQueue。
-     * @return 成功解码到的真实 CAN 帧数（不含 INTERNAL / 固件消息 / TX echo）
+     * 解码一包 USB 数据，CAN 帧入队到 rxQueue。
+     *
+     * 严格按 PCAN-USB classic 官方协议解析（peak-linux-driver pcan_usb.c 的
+     * pcan_usb_decode_msgs，与 tools/java/pcan/PcanUsbClassicParser.java 同源）：
+     *  - 包结构：[0x02][Count][Count 条记录]。Count 是权威记录数，之后的字节一律忽略。
+     *    实测对照（电脑端 USBPcap + 官方解析器 + 手机端抓包三方验证）：信任 Count 解析
+     *    出的帧率/周期与真实总线完全吻合（每 ID ~101ms）；Count 之后是固件缓冲残留区
+     *    （旧帧的重复拷贝与垃圾字节），解析它只会产生重复帧和幽灵帧——此前"固件少报
+     *    Count"的判断已被证伪：少报区域里的帧会在后续包的 Count 区重新出现，总量不丢。
+     *  - 记录头 StatusLen：b7=带TS（状态记录）b6=内部记录 b5=扩展帧 b4=RTR b3-0=DLC
+     *  - 时间戳：包内首条记录 2B 完整 tick16，后续记录 1B 低 8 位增量（数据帧与状态记录
+     *    共用该计数），1B 回绕时相对基准 +0x100
+     *  - ID：STD 2B / EXT 4B 小端，编码 id<<5 / id<<3，bit0=SRR（数据后跟 1B SR/ECHO 尾）、
+     *    bit1=AT；解码 rawId>>>5 / rawId>>>3
+     *  - 数据帧：SL+ID+TS+DATA[DLC]；RTR 无 DATA；SRR 置位时 DATA 后跟 1 字节 SR 尾
+     *  - 内部记录：SL+Function+Number+[TS]+payload；Function 1=总线状态(载荷 dlc B)、
+     *    2=模拟量(2B)、3=总线负载(1B)、4=时钟同步(2B tick16，约 1s 一条)、5=错误帧(dlc B)；
+     *    未知 Function 官方判 -EILSEQ 丢弃整包，此处同样终止本包
+     * @return 成功解码入队的 CAN 帧数（不含内部记录）
      */
     private synchronized int decodeFrames(byte[] buf, int len) {
-        if (len < 3) return 0;
+        if (len < 2) return 0;
 
         int prefix = buf[0] & 0xFF;
         int count  = buf[1] & 0xFF;
@@ -572,205 +587,174 @@ public class PCANUSB implements IPCANDevice {
 
         int before = rxQueue.size();
         int pos = 2;
-        int ts8 = 0;  // 包内时间戳计数：首帧 2B 完整基准，后续帧仅 1B 低 8 位（PEAK 协议）
+        boolean tsSeen = false;  // 包内时间戳计数：首条 2B 完整基准，后续 1B 增量
         boolean suspect = false;
         String suspectWhy = null;
         int suspectAt = -1;
-        // 不信任 count 字节：XCAN 固件实测存在 4 帧包 count=1 的情况，
-        // 信任 count 会丢帧 75%。改为解析到包尾，剩余全 0 填充由 canId==0&&dlc==0 过滤
-        while (pos < len) {
+
+        for (int recIdx = 0; recIdx < count && pos < len; recIdx++) {
             int frameStart = pos;
             int sl = buf[pos++] & 0xFF;
+            int dlc = sl & STLN_DLC_MASK;
+            boolean isExt = (sl & STLN_EXTENDED) != 0;
+            boolean isRtr = (sl & STLN_RTR) != 0;
 
-            boolean isInternal = (sl & STLN_INTERNAL) != 0;
-            boolean isExt      = (sl & STLN_EXTENDED) != 0;
-            boolean isRtr      = (sl & STLN_RTR) != 0;
-            int dlc            = sl & STLN_DLC_MASK;
-
-            // 无头延续帧区判定（同 ID 连续帧场景，如升级包）：
-            // 解析失败点（DLC0/位冲突/DLC>8）若剩余字节恰为前帧 DLC 的整数倍，
-            // 判定为连续无头帧区（固件对 burst 同 ID 帧省略 SL+ID+TS，每帧仅剩 N 字节裸数据），
-            // 全部按前帧 ID+DLC 恢复；剩余不足或不对齐 → 回退默认帧结构检测。
-            // DLC>=4 才启用对齐判定（DLC<=2 时 %N 恒成立，误判率过高）
-            boolean invalidHere = (dlc == 0 && !isRtr) || (isInternal && (isExt || isRtr)) || dlc > 8;
-            int remainFromData = len - frameStart;
-            if (invalidHere && lastFrameId != 0 && lastFrameDlc >= 4
-                    && remainFromData >= lastFrameDlc && remainFromData % lastFrameDlc == 0) {
-                while (pos + lastFrameDlc <= len) {
-                    CANFrame cf = new CANFrame();
-                    cf.id = lastFrameId;
-                    cf.isExtended = (lastFrameId > 0x7FF);
-                    cf.isRtr = false;
-                    cf.dlc = lastFrameDlc;
-                    cf.data = new byte[lastFrameDlc];
-                    System.arraycopy(buf, pos, cf.data, 0, lastFrameDlc);
-                    cf.timestampUs = lastFrameWallUs;
-                    rxQueue.addLast(cf);
-                    pos += lastFrameDlc;
-                    lastFrameWallUs += 1;  // 保持时间单调
+            if ((sl & STLN_INTERNAL) == 0) {
+                // ==================== CAN 数据帧 / 远程帧 ====================
+                int idBytes = isExt ? 4 : 2;
+                if (pos + idBytes > len) {
+                    Log.w(TAG, "truncated at ID");
+                    break;
                 }
-                continue;
-            }
+                int rawId = (buf[pos] & 0xFF) | (buf[pos + 1] & 0xFF) << 8;
+                if (isExt) {
+                    rawId |= (buf[pos + 2] & 0xFF) << 16 | (buf[pos + 3] & 0xFF) << 24;
+                }
+                pos += idBytes;
+                int canId = isExt ? (rawId >>> 3) & 0x1FFFFFFF : (rawId >>> 5) & 0x7FF;
+                boolean srr = (rawId & 0x01) != 0;
 
-            // DLC=0 且非 RTR：
-            // a) 带头帧 STD DLC0（00 FF 交界）→ 填充，停止本包解析；
-            // b) EXT DLC0（如 A0 00 00... 段）：burst 组末帧无头数据（剩余非 8 对齐时仅一段），
-            //    按前帧同 ID 恢复为延续帧
-            if (dlc == 0 && !isRtr) {
-                if (isExt && pos + 8 <= len && lastFrameId != 0) {
-                    CANFrame cf = new CANFrame();
-                    cf.id = lastFrameId;
-                    cf.isExtended = true;
-                    cf.isRtr = false;
-                    cf.dlc = 8;
-                    cf.data = new byte[8];
-                    System.arraycopy(buf, pos, cf.data, 0, 8);
-                    cf.timestampUs = lastFrameWallUs;
-                    rxQueue.addLast(cf);
-                    pos += 8;
-                    lastFrameDlc = 8;
-                    lastFrameWallUs += 1;
+                // 时间戳：包内首条 2B 完整 tick16，后续 1B 低 8 位增量
+                int tick;
+                if (!tsSeen) {
+                    if (pos + 2 > len) {
+                        Log.w(TAG, "truncated at TIMESTAMP");
+                        break;
+                    }
+                    tick = (buf[pos] & 0xFF) | (buf[pos + 1] & 0xFF) << 8;
+                    pos += 2;
+                    tsSeen = true;
+                } else {
+                    if (pos + 1 > len) {
+                        Log.w(TAG, "truncated at TIMESTAMP");
+                        break;
+                    }
+                    int tick8 = buf[pos] & 0xFF;
+                    int hsb = (lastTick16 >> 8) & 0xFF;
+                    int lsb = lastTick16 & 0xFF;
+                    if (tick8 < lsb) hsb = (hsb + 1) & 0xFF;
+                    tick = (hsb << 8) | tick8;
+                    pos += 1;
+                }
+                // 16bit 回绕累计 → 单调递增总 tick
+                if (hwTsInit && tick < lastTick16) tickWrapCount += 0x10000L;
+                lastTick16 = tick;
+
+                // 数据区（游标按真实 DLC 前进，>8 只保留前 8，与官方一致）
+                byte[] data = new byte[0];
+                if (!isRtr) {
+                    if (pos + dlc > len) {
+                        Log.w(TAG, "truncated at DATA, drop frame id=0x"
+                                + Integer.toHexString(canId));
+                        break;
+                    }
+                    data = new byte[Math.min(dlc, 8)];
+                    System.arraycopy(buf, pos, data, 0, data.length);
+                    pos += dlc;
+                }
+
+                // SR/ECHO 尾字节（SRR 置位时 DATA 后跟 1B；bit7=ECHO 标记，低 7 位=handle）
+                if (srr && pos < len) pos += 1;
+
+                // Count 内残留段特征（固件附带 08 09 00 00... 误读为 STD ID=0、
+                // EXT 全 1 ID 同理）：不入队，仅计数，后续记录继续正常解析
+                if (canId == 0 || (isExt && canId == 0x1FFFFFFF)) {
+                    residueFilteredCount++;
                     continue;
                 }
-                suspect = true;
-                if (suspectWhy == null) {
-                    suspectWhy = "DLC0 sl=0x" + Integer.toHexString(sl);
-                    suspectAt = frameStart;
+
+                // 硬件 tick → 系统 wall 时间 µs（tick = 42.667µs）
+                long frameWallUs;
+                if (!hwTsInit) {
+                    hwTsInit = true;
+                    hwBaseWallUs = System.currentTimeMillis() * 1000L;
+                    hwBaseTicks = tickWrapCount + tick;
+                    frameWallUs = hwBaseWallUs;
+                } else {
+                    frameWallUs = hwBaseWallUs
+                            + ((tickWrapCount + tick) - hwBaseTicks) * 42666L / 1000L;
                 }
-                break;
-            }
 
-            // 调试日志：显示 SL 字节的位解析（高频路径，仅在 USB_DEBUG 时构建字符串）
-            if (USB_DEBUG) {
-                Log.d(TAG, String.format(Locale.US,
-                        "SL=0x%02X: internal=%b ext=%b rtr=%b dlc=%d",
-                        sl, isInternal, isExt, isRtr, dlc));
-            }
-            if (dlc > 8) dlc = 8;
+                CANFrame f = new CANFrame();
+                f.id = canId;
+                f.isExtended = isExt;
+                f.isRtr = isRtr;
+                f.dlc = data.length;
+                f.data = data;
+                f.timestampUs = frameWallUs;
+                rxQueue.addLast(f);
 
-            // ============= INTERNAL 状态帧 =============
-            if (isInternal) {
-                // PEAK pcan_usb.c：SL + Function(1B) + Number(1B) + 按 func 的 payload，
-                // SL bit7(0x80) 时带时间戳（同样受 ts8 计数影响）
-                int func = buf[pos] & 0xFF;
-                int p = pos + 2;
+                if (USB_DEBUG) {
+                    StringBuilder sb = new StringBuilder();
+                    for (int j = 0; j < data.length; j++) {
+                        sb.append(String.format("%02X ", data[j] & 0xFF));
+                    }
+                    Log.i(TAG, "decoded: id=0x" + String.format(Locale.US, "%08X", canId)
+                            + (isExt ? " EXT" : " STD")
+                            + (isRtr ? " RTR" : "")
+                            + " dlc=" + dlc
+                            + " data=" + sb.toString().trim());
+                }
+            } else {
+                // ==================== 内部状态记录 ====================
+                // SL + Function(1B) + Number(1B) + [TS（bit7 置位时）] + payload
+                if (pos + 2 > len) {
+                    Log.w(TAG, "truncated at FUNC/NUM");
+                    break;
+                }
+                int func = buf[pos++] & 0xFF;
+                if (pos + 1 > len) {          // Number 字节
+                    Log.w(TAG, "truncated at NUMBER");
+                    break;
+                }
+                pos += 1;                     // Number（官方解析器对所有内部记录消费 func+num）
+                int tick = -1;
                 if ((sl & STLN_WITH_TS) != 0) {
-                    p += (ts8++ == 0) ? 2 : 1;
+                    if (!tsSeen) {
+                        if (pos + 2 > len) {
+                            Log.w(TAG, "truncated at TIMESTAMP");
+                            break;
+                        }
+                        tick = (buf[pos] & 0xFF) | (buf[pos + 1] & 0xFF) << 8;
+                        pos += 2;
+                        tsSeen = true;
+                    } else {
+                        if (pos + 1 > len) {
+                            Log.w(TAG, "truncated at TIMESTAMP");
+                            break;
+                        }
+                        int tick8 = buf[pos] & 0xFF;
+                        int hsb = (lastTick16 >> 8) & 0xFF;
+                        int lsb = lastTick16 & 0xFF;
+                        if (tick8 < lsb) hsb = (hsb + 1) & 0xFF;
+                        tick = (hsb << 8) | tick8;
+                        pos += 1;
+                    }
+                    if (hwTsInit && tick < lastTick16) tickWrapCount += 0x10000L;
+                    lastTick16 = tick;
                 }
                 switch (func) {
-                    case 1: p += dlc; break;  // bus 错误状态: data[dlc]
-                    case 2: p += 2; break;    // analog value
-                    case 3: p += 1; break;    // bus load
-                    case 4: p += 2; break;    // 周期性时钟同步 (only timestamp, >1s 一次)
-                    default: p += 2; break;   // 未知 func 仅跳过 func+num，主循环重新评估
+                    case 1:                        // 总线状态/错误标志：载荷 dlc 字节
+                    case 5: pos += dlc; break;     // 错误帧：ECC/RXERR/TXERR
+                    case 2: pos += 2; break;       // 模拟量
+                    case 3: pos += 1; break;       // 总线负载
+                    case 4: pos += 2; break;       // 时钟同步（2B tick16）
+                    default:
+                        // 官方驱动遇未知 Function 判 -EILSEQ 丢弃整包
+                        suspect = true;
+                        if (suspectWhy == null) {
+                            suspectWhy = "unknown func=" + func;
+                            suspectAt = frameStart;
+                        }
+                        pos = len;
+                        break;
                 }
-                pos = Math.min(p, len);
-                continue;
-            }
-
-            // ============= 普通 CAN 帧 =============
-            int idBytes = isExt ? 4 : 2;
-
-            // 读取 CAN ID (LE)
-            if (pos + idBytes > len) {
-                Log.w(TAG, "truncated at ID");
-                break;
-            }
-            int rawId = 0;
-            rawId |= (buf[pos++] & 0xFF);
-            rawId |= (buf[pos++] & 0xFF) << 8;
-            if (isExt) {
-                rawId |= (buf[pos++] & 0xFF) << 16;
-                rawId |= (buf[pos++] & 0xFF) << 24;
-                rawId >>>= 3;
-            } else {
-                rawId >>>= 5;
-            }
-            int canId = rawId & 0x7FFFFFFF;
-
-            // 包尾填充/残留检测：ID=0（固件在帧后附带 12B 残留段 08 09 00 00...，
-            // 被误读为 STD ID=0 帧）与 EXT 全 1 ID 均为无效帧特征，停止本包解析
-            if (canId == 0 || (isExt && canId == 0x1FFFFFFF)) {
-                break;
-            }
-
-            // 读取 TIMESTAMP (在ID之后, 数据之前)
-            // PEAK pcan_usb.c 协议：每个 USB 包内第 1 帧时间戳为 2 字节完整基准，
-            // 同包内后续所有帧的时间戳仅 1 字节（低 8 位增量）——这是幽灵帧的根因
-            int tsLenF = (ts8++ == 0) ? 2 : 1;
-            if (pos + tsLenF > len) {
-                Log.w(TAG, "truncated at TIMESTAMP");
-                break;
-            }
-            int tick;
-            if (tsLenF == 2) {
-                tick = (buf[pos] & 0xFF) | (buf[pos + 1] & 0xFF) << 8;
-            } else {
-                // 8bit 增量与上一帧 16bit 值拼接（tick8 < lsb → 高字节进位）
-                int tick8 = buf[pos] & 0xFF;
-                int hsb = (lastTick16 >> 8) & 0xFF;
-                int lsb = lastTick16 & 0xFF;
-                if (tick8 < lsb) hsb = (hsb + 1) & 0xFF;
-                tick = (hsb << 8) | tick8;
-            }
-            pos += tsLenF;
-
-            // 16bit 回绕累计，得到单调递增的总 tick 数
-            if (hwTsInit && tick < lastTick16) tickWrapCount += 0x10000L;
-            lastTick16 = tick;
-            long totalTicks = tickWrapCount + tick;
-
-            // 读取 CAN 数据（不足 dlc 字节说明包被截断，整帧丢弃，防止残余字节
-            // 在下次读取时被当作新帧解析出幽灵 ID）
-            if (!isRtr && pos + dlc > len) {
-                Log.w(TAG, "truncated at DATA, drop frame id=0x" + Integer.toHexString(canId));
-                break;
-            }
-            byte[] data = new byte[dlc];
-            if (!isRtr) {
-                for (int j = 0; j < dlc; j++) {
-                    data[j] = buf[pos++];
-                }
-            }
-
-            // 硬件 tick → 系统 wall 时间 µs（tick = 42.667µs，PEAK pcan_usb.c 时钟标定）
-            // 首帧建立与系统时钟的对齐基准，后续帧按硬件 tick 差值推算，
-            // 保证帧间隔反映真实总线时间而非 USB 批量到达时间
-            long frameWallUs;
-            if (!hwTsInit) {
-                hwTsInit = true;
-                hwBaseWallUs = System.currentTimeMillis() * 1000L;
-                hwBaseTicks = totalTicks;
-                frameWallUs = hwBaseWallUs;
-            } else {
-                frameWallUs = hwBaseWallUs + (totalTicks - hwBaseTicks) * 42666L / 1000L;
-            }
-
-            // 入队到 rxQueue
-            CANFrame f = new CANFrame();
-            f.id = canId;
-            f.isExtended = isExt;
-            f.isRtr = isRtr;
-            f.dlc = dlc;
-            f.data = data;
-            f.timestampUs = frameWallUs;
-            rxQueue.addLast(f);
-            lastFrameId = f.id;
-            lastFrameDlc = f.dlc;
-            lastFrameWallUs = frameWallUs;
-
-            if (USB_DEBUG) {
-                StringBuilder sb = new StringBuilder();
-                for (int j = 0; j < dlc; j++) sb.append(String.format("%02X ", data[j] & 0xFF));
-                Log.i(TAG, "decoded: id=0x" + String.format(Locale.US, "%08X", canId)
-                        + (isExt ? " EXT" : " STD")
-                        + (isRtr ? " RTR" : "")
-                        + " dlc=" + dlc
-                        + " data=" + sb.toString().trim());
+                if (pos > len) break;
             }
         }
+
         if (suspect) {
-            // 同型 SUSPECT 高频出现（burst 每秒数十条），节流到最多 3 条/秒
+            // 同型 SUSPECT 高频出现时节流到最多 3 条/秒
             long now = System.currentTimeMillis();
             if (now - lastSuspectLogMs >= 300) {
                 lastSuspectLogMs = now;
@@ -782,7 +766,9 @@ public class PCANUSB implements IPCANDevice {
             long now = System.currentTimeMillis();
             if (now - lastTickSampleMs >= 2000) {
                 lastTickSampleMs = now;
-                diagAppend("SAMPLE count=" + count + " hex=" + bytesHex(buf, 0, len));
+                diagAppend("SAMPLE count=" + count
+                        + " residueFiltered=" + residueFilteredCount
+                        + " hex=" + bytesHex(buf, 0, len));
             }
         }
         return rxQueue.size() - before;
