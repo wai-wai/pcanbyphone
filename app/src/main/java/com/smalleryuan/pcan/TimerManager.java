@@ -38,6 +38,13 @@ public class TimerManager {
         void onFrameSent(int slotIndex, boolean success);
     }
 
+    /** 外部发送通知（如 J1939 面板），用于让监控页统计/显示非 8 通道槽位的 TX 帧 */
+    public interface ExternalTxListener {
+        void onExternalTx(int canId, boolean isExtended, byte[] data);
+    }
+
+    private volatile ExternalTxListener externalTxListener;
+
     /**
      * 初始化 TimerManager。使用 Room PCANDatabase。
      */
@@ -59,6 +66,22 @@ public class TimerManager {
 
     public void setSecondaryListener(SendListener listener) {
         this.secondaryListener = listener;
+    }
+
+    public void setExternalTxListener(ExternalTxListener listener) {
+        this.externalTxListener = listener;
+    }
+
+    /** 外部发送成功后由发送方调用（数据为完整载荷，可为 null） */
+    public void notifyExternalTx(int canId, boolean isExtended, byte[] data) {
+        ExternalTxListener l = externalTxListener;
+        if (l != null) {
+            try {
+                l.onExternalTx(canId, isExtended, data);
+            } catch (Exception e) {
+                Log.e(TAG, "notifyExternalTx error", e);
+            }
+        }
     }
 
     public void updateConfig(int slotIndex, FrameConfig config) {

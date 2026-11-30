@@ -703,8 +703,6 @@ public class MainActivity extends AppCompatActivity {
                 if (config == null) return;
                 byte[] configData = config.data;
                 int dataLen = configData != null ? configData.length : 0;
-                long nowMs = System.currentTimeMillis();
-                long nowUs = nowMs * 1000L;
 
                 byte[] dataCopy = null;
                 if (configData != null && dataLen > 0) {
@@ -712,63 +710,83 @@ public class MainActivity extends AppCompatActivity {
                     System.arraycopy(configData, 0, dataCopy, 0, dataLen);
                 }
 
-                final byte[] finalDataCopy = dataCopy;
-                final int finalDataLen = dataLen;
-                final int finalFrameId = config.frameId;
-                final boolean finalIsExtended = config.isExtended;
-
-                String tsKey = finalFrameId + "_" + (finalIsExtended ? "EXT" : "STD") + "_TX_TIMER";
-
-                // 计算间隔（微秒）（ConcurrentHashMap，线程安全）
-                Long lastUs = lastFrameNanos.get(tsKey);
-                long intervalUs = (lastUs != null) ? (nowUs - lastUs) : 0L;
-                lastFrameNanos.put(tsKey, nowUs);
-
-                // 计数（ConcurrentHashMap，线程安全）
-                Integer curCount = frameCounts.get(tsKey);
-                if (curCount == null) curCount = 0;
-                curCount = curCount + 1;
-                frameCounts.put(tsKey, curCount);
-
-                // 合并模式：将更新 post 到 UI 线程，保证 mergedItems 只在 UI 线程访问
-                if (mergeModeEnabled && showTxEnabled) {
-                    final int finalCurCount = curCount;
-                    final long finalIntervalUs = intervalUs;
-                    final byte[] finalData = finalDataCopy != null ? finalDataCopy : new byte[0];
-                    uiHandler.post(() -> upsertMergedItem(finalFrameId, finalIsExtended, "TX",
-                            finalCurCount, finalIntervalUs, nowMs,
-                            Math.min(finalDataLen, 8), finalData, null));
-                }
-
-                LogRecordEntity entity = new LogRecordEntity();
-                entity.tempId = tempIdGenerator.incrementAndGet();
-                entity.frameId = finalFrameId;
-                entity.isExtended = finalIsExtended;
-                entity.isRtr = false;
-                entity.dlc = Math.min(finalDataLen, 8);
-                entity.data = finalDataCopy != null ? finalDataCopy : new byte[0];
-                entity.dataStr = bytesToHexString(entity.data);
-                entity.timestamp = nowMs;
-                entity.type = "TX";
-                entity.count = curCount;
-                entity.interval = intervalUs;
-                entity.isStale = false;
-                entity.isMerged = mergeModeEnabled;
-                entity.createdAt = nowMs;
-
-                // TX帧已在TimerManager.sendOnce()中写入数据库，此处不再重复写入
-                // 只有用户选择显示TX时，才写入环形缓冲供非合并模式显示
-                if (showTxEnabled) {
-                    liveBuffer.add(entity);
-                }
-
-                // 位图弹窗实时刷新（UI操作，必须post到主线程）
-                uiHandler.post(() -> {
-                    refreshBitMapDialogIfNeeded(finalFrameId, "TX", finalDataCopy, finalDataLen);
-                });
+                handleTxDisplay(config.frameId, config.isExtended, dataCopy, dataLen);
             } catch (Exception e) {
                 Log.e(TAG, "secondaryListener error", e);
             }
+        });
+
+        TimerManager.getInstance().setExternalTxListener((canId, isExtended, data) -> {
+            try {
+                // 外部发送（J1939 面板等）与 8 通道槽位同样计入 TX 统计与显示
+                frameCount.incrementAndGet();
+                txCount.incrementAndGet();
+                lastTxTimeMs = System.currentTimeMillis();
+
+                if (!showTxEnabled) return;
+                handleTxDisplay(canId, isExtended, data, data != null ? data.length : 0);
+            } catch (Exception e) {
+                Log.e(TAG, "externalTxListener error", e);
+            }
+        });
+    }
+
+    /**
+     * TX 帧显示路径（后台线程调用）：合并列表 upsert、非合并环形缓冲、位图弹窗刷新。
+     * 注意：不写日志数据库，数据库写入由发送方（TimerManager.sendOnce / SendActivity J1939 面板）负责。
+     */
+    private void handleTxDisplay(int finalFrameId, boolean finalIsExtended, byte[] finalDataCopy, int finalDataLen) {
+        long nowMs = System.currentTimeMillis();
+        long nowUs = nowMs * 1000L;
+
+        String tsKey = finalFrameId + "_" + (finalIsExtended ? "EXT" : "STD") + "_TX_TIMER";
+
+        // 计算间隔（微秒）（ConcurrentHashMap，线程安全）
+        Long lastUs = lastFrameNanos.get(tsKey);
+        long intervalUs = (lastUs != null) ? (nowUs - lastUs) : 0L;
+        lastFrameNanos.put(tsKey, nowUs);
+
+        // 计数（ConcurrentHashMap，线程安全）
+        Integer curCount = frameCounts.get(tsKey);
+        if (curCount == null) curCount = 0;
+        curCount = curCount + 1;
+        frameCounts.put(tsKey, curCount);
+
+        // 合并模式：将更新 post 到 UI 线程，保证 mergedItems 只在 UI 线程访问
+        if (mergeModeEnabled && showTxEnabled) {
+            final int finalCurCount = curCount;
+            final long finalIntervalUs = intervalUs;
+            final byte[] finalData = finalDataCopy != null ? finalDataCopy : new byte[0];
+            uiHandler.post(() -> upsertMergedItem(finalFrameId, finalIsExtended, "TX",
+                    finalCurCount, finalIntervalUs, nowMs,
+                    Math.min(finalDataLen, 8), finalData, null));
+        }
+
+        LogRecordEntity entity = new LogRecordEntity();
+        entity.tempId = tempIdGenerator.incrementAndGet();
+        entity.frameId = finalFrameId;
+        entity.isExtended = finalIsExtended;
+        entity.isRtr = false;
+        entity.dlc = Math.min(finalDataLen, 8);
+        entity.data = finalDataCopy != null ? finalDataCopy : new byte[0];
+        entity.dataStr = bytesToHexString(entity.data);
+        entity.timestamp = nowMs;
+        entity.type = "TX";
+        entity.count = curCount;
+        entity.interval = intervalUs;
+        entity.isStale = false;
+        entity.isMerged = mergeModeEnabled;
+        entity.createdAt = nowMs;
+
+        // TX帧已在TimerManager.sendOnce()中写入数据库，此处不再重复写入
+        // 只有用户选择显示TX时，才写入环形缓冲供非合并模式显示
+        if (showTxEnabled) {
+            liveBuffer.add(entity);
+        }
+
+        // 位图弹窗实时刷新（UI操作，必须post到主线程）
+        uiHandler.post(() -> {
+            refreshBitMapDialogIfNeeded(finalFrameId, "TX", finalDataCopy, finalDataLen);
         });
     }
 
@@ -1513,6 +1531,7 @@ public class MainActivity extends AppCompatActivity {
         queryExecutor.shutdown();
         TimerManager.getInstance().stopAll();
         TimerManager.getInstance().setSecondaryListener(null);
+        TimerManager.getInstance().setExternalTxListener(null);
         TimerManager.getInstance().shutdown();
         PCANDeviceHolder.getInstance().clearDevice();
         pcan = null;

@@ -100,7 +100,8 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 
 ## Release
 
-- [v1.4](release/PCAN-USB-v1.4.apk)：J1939 协议发送面板（PGN/P/SA/DA 配置、TP.BAM 多包自动组包、定时发送）；适配 Android 15 强制 edge-to-edge，修复监控页被状态栏遮挡
+- [v1.4.1](release/PCAN-USB-v1.4.1.apk)：J1939 发送接入监控页 TX 统计/列表（与 8 通道发送同链路）
+- [v1.4](https://gitee.com/smalleryuan/pcan-os/releases/tag/v1.4)：J1939 协议发送面板（PGN/P/SA/DA 配置、TP.BAM 多包自动组包、定时发送）；适配 Android 15 强制 edge-to-edge，修复监控页被状态栏遮挡
 - [v1.3.1](https://gitee.com/smalleryuan/pcan-os/releases)：修复 USB 数据流解析——严格按官方协议信任 Count、忽略包尾缓冲残留，删除误诊引入的无头帧恢复/白名单等投机逻辑，补齐 SRR/ECHO 尾字节等官方细节；真机帧级对账 0 幽灵 0 丢帧
 - [v1.3](https://gitee.com/smalleryuan/pcan-os/commits/master)：ID 过滤增强（范围/掩码）、选中字节实时曲线、J1939 协议解析、DBC 文件加载
 - [v1.2](https://gitee.com/smalleryuan/pcan-os/tags)：burst 无头帧恢复（v1.3.1 已按官方协议重实现并取代）、全程平均周期显示、深色工程主题

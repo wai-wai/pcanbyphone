@@ -446,6 +446,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
 
         final int fPgn = pgn, fP = p, fSa = sa, fDa = da;
         final byte[] fPayload = payload;
+        final int msgCanId = J1939Encoder.buildCanId(fP, fPgn, fDa, fSa);
         j1939Scheduler.execute(() -> {
             IPCANDevice device = PCANDeviceHolder.getInstance().getDevice();
             boolean ok = device != null && device.isOpened();
@@ -461,6 +462,8 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
                         }
                     }
                 }
+                // 通知监控页统计/显示本次 TX（数据为完整载荷，合并列表按消息 ID 聚合）
+                TimerManager.getInstance().notifyExternalTx(msgCanId, true, fPayload);
             }
             logJ1939Tx(frames.isEmpty() ? 0 : frames.get(frames.size() - 1).id, fPayload);
             j1939SendCount++;
