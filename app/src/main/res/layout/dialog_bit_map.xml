@@ -29,6 +29,18 @@
         android:paddingBottom="8dp"
         android:visibility="gone"/>
 
+    <!-- DBC 信号解码（报文ID在DBC中定义时显示） -->
+    <TextView
+        android:id="@+id/tv_dbc"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:textColor="@color/green"
+        android:fontFamily="monospace"
+        android:gravity="start"
+        android:paddingBottom="8dp"
+        android:visibility="gone"/>
+
     <!-- 中间：位图矩阵表格 -->
     <LinearLayout
         android:layout_width="match_parent"

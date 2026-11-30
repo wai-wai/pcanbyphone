@@ -25,6 +25,7 @@ public class BitMapDialog extends Dialog {
     private TextView tvId;
     private TextView tvData;
     private TextView tvJ1939;
+    private TextView tvDbc;
     private LinearLayout[] rows = new LinearLayout[8];
     private TextView[][] bitCells = new TextView[8][8]; // [bit行][字节列]
 
@@ -50,6 +51,7 @@ public class BitMapDialog extends Dialog {
         tvId = findViewById(R.id.tv_dialog_id);
         tvData = findViewById(R.id.tv_dialog_data);
         tvJ1939 = findViewById(R.id.tv_j1939);
+        tvDbc = findViewById(R.id.tv_dbc);
         curveView = findViewById(R.id.curve_view);
         curveSelector = findViewById(R.id.ll_curve_selector);
         curveTitle = findViewById(R.id.tv_curve_title);
@@ -156,6 +158,7 @@ public class BitMapDialog extends Dialog {
         updateDataDisplay(item.data, item.dlc);
         updateBitMatrix(item.data, item.dlc);
         updateJ1939Info(item.data, item.dlc);
+        updateDbcInfo(item.data, item.dlc);
     }
 
     /**
@@ -170,6 +173,7 @@ public class BitMapDialog extends Dialog {
         updateDataDisplay(entity.data, entity.dlc);
         updateBitMatrix(entity.data, entity.dlc);
         updateJ1939Info(entity.data, entity.dlc);
+        updateDbcInfo(entity.data, entity.dlc);
     }
 
     /**
@@ -239,12 +243,30 @@ public class BitMapDialog extends Dialog {
     }
 
     /**
+     * 更新DBC信号解码（报文ID在DBC中定义时显示，实时刷新）
+     */
+    private void updateDbcInfo(byte[] data, int dlc) {
+        com.smalleryuan.pcan.dbc.DbcParser.DbcMessage msg =
+                com.smalleryuan.pcan.dbc.DbcHolder.isLoaded()
+                        ? com.smalleryuan.pcan.dbc.DbcHolder.get().find(currentId)
+                        : null;
+        if (msg == null) {
+            tvDbc.setVisibility(View.GONE);
+            return;
+        }
+        tvDbc.setVisibility(View.VISIBLE);
+        String text = com.smalleryuan.pcan.dbc.DbcParser.decodeMessage(msg, data, dlc, 8);
+        tvDbc.setText("DBC[" + msg.name + "]:\n" + text);
+    }
+
+    /**
      * 刷新数据（用于实时更新）
      */
     public void refreshData(byte[] newData, int newDlc) {
         updateDataDisplay(newData, newDlc);
         updateBitMatrix(newData, newDlc);
         updateJ1939Info(newData, newDlc);
+        updateDbcInfo(newData, newDlc);
         if (selectedByte >= 0 && newData != null && selectedByte < newDlc) {
             curveView.addValue(newData[selectedByte] & 0xFF);
         }

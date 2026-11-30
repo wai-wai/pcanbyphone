@@ -81,6 +81,8 @@ public class MainActivity extends AppCompatActivity {
     private CheckBox cbMergeFrames;
     private CheckBox cbShowTx;
     private CheckBox cbJ1939;
+    private Button btnLoadDbc;
+    private TextView tvDbcStatus;
 
     private Button sendBtn;
 
@@ -94,6 +96,10 @@ public class MainActivity extends AppCompatActivity {
     // J1939 BAM 多包重组器（勾选J1939时对RX扩展帧生效）
     private final com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler tpAssembler =
             new com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler();
+
+    private static final int REQ_PICK_DBC = 1001;
+    private static final String DBC_PREFS = "dbc";
+    private static final String DBC_PREF_URI = "uri";
 
     // 非合并模式环形缓冲（线程安全，新数据在尾部）
     private final com.smalleryuan.pcan.util.RingBuffer<LogRecordEntity> liveBuffer =
@@ -522,6 +528,8 @@ public class MainActivity extends AppCompatActivity {
         cbMergeFrames = findViewById(R.id.cb_merge_frames);
         cbShowTx = findViewById(R.id.cb_show_tx);
         cbJ1939 = findViewById(R.id.cb_j1939);
+        btnLoadDbc = findViewById(R.id.btn_load_dbc);
+        tvDbcStatus = findViewById(R.id.tv_dbc_status);
         showTxEnabled = cbShowTx.isChecked();
 
         ArrayAdapter<String> baudAdapter = new ArrayAdapter<>(this,
@@ -670,6 +678,15 @@ public class MainActivity extends AppCompatActivity {
             mergedAdapter.setShowJ1939(isChecked);
             tpAssembler.reset();
         });
+
+        // DBC 文件加载：点击选择文件，解析后全局可用，重启自动恢复
+        btnLoadDbc.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQ_PICK_DBC);
+        });
+        restoreDbcFromPrefs();
 
         btnPause.setOnClickListener(v -> togglePause());
 
@@ -1013,6 +1030,91 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean matchesFilter(int id) {
         return idFilter.matches(id);
+    }
+
+    // ---------------- DBC 加载 ----------------
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_DBC && resultCode == RESULT_OK && data != null
+                && data.getData() != null) {
+            android.net.Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception e) {
+                Log.w(TAG, "takePersistableUriPermission failed", e);
+            }
+            loadDbcFromUri(uri, true);
+        }
+    }
+
+    private void loadDbcFromUri(android.net.Uri uri, boolean saveToPrefs) {
+        executor.execute(() -> {
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int n;
+                while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+                String text = new String(buf.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                String fileName = queryDbcFileName(uri);
+                com.smalleryuan.pcan.dbc.DbcParser.DbcFile file =
+                        com.smalleryuan.pcan.dbc.DbcParser.parse(text);
+                com.smalleryuan.pcan.dbc.DbcHolder.set(file, fileName);
+                uiHandler.post(() -> updateDbcStatus());
+                if (saveToPrefs) {
+                    getSharedPreferences(DBC_PREFS, MODE_PRIVATE).edit()
+                            .putString(DBC_PREF_URI, uri.toString()).apply();
+                }
+                Log.i(TAG, "DBC loaded: " + fileName + ", messages=" + file.messages.size());
+            } catch (Exception e) {
+                Log.e(TAG, "DBC load failed", e);
+                uiHandler.post(() -> {
+                    com.smalleryuan.pcan.dbc.DbcHolder.set(null, "");
+                    updateDbcStatus();
+                    Toast.makeText(this, "DBC 解析失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private String queryDbcFileName(android.net.Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String name = c.getString(idx);
+                    if (name != null && !name.isEmpty()) return name;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "DBC";
+    }
+
+    private void restoreDbcFromPrefs() {
+        String uriStr = getSharedPreferences(DBC_PREFS, MODE_PRIVATE).getString(DBC_PREF_URI, null);
+        if (uriStr == null) return;
+        android.net.Uri uri = android.net.Uri.parse(uriStr);
+        executor.execute(() -> {
+            try {
+                getContentResolver().openInputStream(uri).close();
+                loadDbcFromUri(uri, false);
+            } catch (Exception e) {
+                Log.w(TAG, "DBC restore skipped (permission lost)", e);
+                getSharedPreferences(DBC_PREFS, MODE_PRIVATE).edit().remove(DBC_PREF_URI).apply();
+            }
+        });
+    }
+
+    private void updateDbcStatus() {
+        if (com.smalleryuan.pcan.dbc.DbcHolder.isLoaded()) {
+            tvDbcStatus.setText(com.smalleryuan.pcan.dbc.DbcHolder.fileName()
+                    + "(" + com.smalleryuan.pcan.dbc.DbcHolder.get().messages.size() + "条)");
+        } else {
+            tvDbcStatus.setText("未加载");
+        }
     }
 
     private void togglePause() {
