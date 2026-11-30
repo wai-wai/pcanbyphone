@@ -3,6 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
+    android:fitsSystemWindows="true"
     android:background="@color/bg_page">
 
     <LinearLayout
@@ -853,6 +854,153 @@
                         android:text="ms"
                         android:textSize="11sp"
                         android:layout_marginStart="2dp"/>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- J1939 发送面板 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/bg_card"
+                android:padding="10dp"
+                android:layout_marginTop="8dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="J1939 发送"
+                        android:textSize="12sp"
+                        android:textStyle="bold"/>
+                    <TextView
+                        android:id="@+id/j1939_pgn_name"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text=""
+                        android:textSize="12sp"
+                        android:textColor="#4FC3F7"
+                        android:layout_marginStart="8dp"/>
+                    <TextView
+                        android:id="@+id/j1939_status"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text=""
+                        android:textSize="11sp"
+                        android:layout_marginStart="8dp"/>
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1"/>
+                    <ImageButton
+                        android:id="@+id/j1939_send"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="@drawable/bg_btn_blue_circle"
+                        android:src="@android:drawable/ic_menu_send"
+                        android:tint="#ffffff"/>
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="8dp">
+                    <EditText
+                        android:id="@+id/j1939_pgn"
+                        android:layout_width="70dp"
+                        android:layout_height="36dp"
+                        android:hint="PGN"
+                        android:textSize="12sp"
+                        android:background="@drawable/bg_edit_text"
+                        android:paddingHorizontal="8dp"
+                        android:inputType="textCapCharacters"
+                        android:singleLine="true"/>
+                    <EditText
+                        android:id="@+id/j1939_priority"
+                        android:layout_width="40dp"
+                        android:layout_height="36dp"
+                        android:hint="P"
+                        android:textSize="12sp"
+                        android:background="@drawable/bg_edit_text"
+                        android:paddingHorizontal="6dp"
+                        android:inputType="textCapCharacters"
+                        android:singleLine="true"
+                        android:layout_marginStart="6dp"/>
+                    <EditText
+                        android:id="@+id/j1939_sa"
+                        android:layout_width="44dp"
+                        android:layout_height="36dp"
+                        android:hint="SA"
+                        android:textSize="12sp"
+                        android:background="@drawable/bg_edit_text"
+                        android:paddingHorizontal="6dp"
+                        android:inputType="textCapCharacters"
+                        android:singleLine="true"
+                        android:layout_marginStart="6dp"/>
+                    <EditText
+                        android:id="@+id/j1939_da"
+                        android:layout_width="44dp"
+                        android:layout_height="36dp"
+                        android:hint="DA"
+                        android:textSize="12sp"
+                        android:background="@drawable/bg_edit_text"
+                        android:paddingHorizontal="6dp"
+                        android:inputType="textCapCharacters"
+                        android:singleLine="true"
+                        android:layout_marginStart="6dp"/>
+                    <EditText
+                        android:id="@+id/j1939_data"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_weight="1"
+                        android:hint="数据 (>8字节自动BAM多包)"
+                        android:textSize="12sp"
+                        android:background="@drawable/bg_edit_text"
+                        android:paddingHorizontal="8dp"
+                        android:singleLine="true"
+                        android:layout_marginStart="6dp"/>
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="6dp">
+                    <CheckBox
+                        android:id="@+id/j1939_auto"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="定时发送"
+                        android:textSize="11sp"/>
+                    <EditText
+                        android:id="@+id/j1939_interval"
+                        android:layout_width="50dp"
+                        android:layout_height="30dp"
+                        android:hint="1000"
+                        android:textSize="11sp"
+                        android:background="@drawable/bg_edit_text"
+                        android:paddingHorizontal="6dp"
+                        android:inputType="number"
+                        android:layout_marginStart="8dp"/>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="ms"
+                        android:textSize="11sp"
+                        android:layout_marginStart="2dp"/>
+                    <TextView
+                        android:id="@+id/j1939_preview"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text=""
+                        android:textSize="10sp"
+                        android:textColor="@color/text_secondary"
+                        android:layout_marginStart="8dp"
+                        android:singleLine="true"/>
                 </LinearLayout>
             </LinearLayout>
 
