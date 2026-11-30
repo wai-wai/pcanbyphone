@@ -23,7 +23,10 @@ public final class J1939Encoder {
 
     public static final int PGN_TP_CM = 0xEC00;
     public static final int PGN_TP_DT = 0xEB00;
+    public static final int PGN_REQUEST = 0xEA00;
+    public static final int PGN_ADDRESS_CLAIMED = 0xEE00;
     public static final byte TP_CM_BAM = 0x20;
+    public static final byte TP_CM_RTS = 0x10;
 
     /** J1939-21 BAM 单帧载荷上限 */
     public static final int BAM_MAX_PAYLOAD = 1785;
@@ -51,6 +54,41 @@ public final class J1939Encoder {
 
         byte[] cm = new byte[8];
         cm[0] = TP_CM_BAM;
+        fillCm(cm, total, packets, pgn);
+        out.add(new CANFrame(buildCanId(priority, PGN_TP_CM, da, sa), true, cm));
+
+        appendDtFrames(out, priority, pgn, da, sa, payload, packets);
+        return out;
+    }
+
+    /**
+     * 生成 RTS/CTS 点对点发送帧序列（TP.CM ctrl=0x10 + TP.DT）。
+     * 与 BAM 的区别：宣告为 RTS 且 DA 必填（点对点），对端应回 CTS/EOM。
+     * 载荷 ≤ 8 字节时直接单帧发送（无需 TP）。
+     */
+    public static List<CANFrame> buildRtsFrames(int priority, int pgn, int da, int sa, byte[] payload) {
+        List<CANFrame> out = new ArrayList<>();
+        if (payload == null || payload.length == 0) return out;
+        int total = payload.length;
+        if (total <= 8) {
+            out.add(new CANFrame(buildCanId(priority, pgn, da, sa), true, payload));
+            return out;
+        }
+        if (total > BAM_MAX_PAYLOAD) return out;
+        if (da <= 0 || da >= 0xFF) return out;
+
+        int packets = (total + 6) / 7;
+
+        byte[] cm = new byte[8];
+        cm[0] = TP_CM_RTS;
+        fillCm(cm, total, packets, pgn);
+        out.add(new CANFrame(buildCanId(priority, PGN_TP_CM, da, sa), true, cm));
+
+        appendDtFrames(out, priority, pgn, da, sa, payload, packets);
+        return out;
+    }
+
+    private static void fillCm(byte[] cm, int total, int packets, int pgn) {
         cm[1] = (byte) (total & 0xFF);
         cm[2] = (byte) ((total >>> 8) & 0xFF);
         cm[3] = (byte) packets;
@@ -58,15 +96,44 @@ public final class J1939Encoder {
         cm[5] = (byte) (pgn & 0xFF);
         cm[6] = (byte) ((pgn >>> 8) & 0xFF);
         cm[7] = (byte) ((pgn >>> 16) & 0xFF);
-        out.add(new CANFrame(buildCanId(priority, PGN_TP_CM, da, sa), true, cm));
+    }
 
+    private static void appendDtFrames(List<CANFrame> out, int priority, int pgn, int da, int sa,
+                                       byte[] payload, int packets) {
         for (int i = 0; i < packets; i++) {
             byte[] dt = new byte[8];
             Arrays.fill(dt, (byte) 0xFF);
-            int n = Math.min(7, total - i * 7);
+            int n = Math.min(7, payload.length - i * 7);
             System.arraycopy(payload, i * 7, dt, 0, n);
             out.add(new CANFrame(buildCanId(priority, PGN_TP_DT, da, sa), true, dt));
         }
+    }
+
+    /**
+     * 构造 Request PGN 请求帧（PGN 0xEA00，PDU1 点对点）。
+     * 数据 = 被请求 PGN（3字节小端）+ 0xFF×5；目标地址 DA 必须有效（非广播）。
+     */
+    public static List<CANFrame> buildRequestFrames(int priority, int requestedPgn, int da, int sa) {
+        List<CANFrame> out = new ArrayList<>();
+        if (requestedPgn <= 0 || requestedPgn > 0x1FFFF) return out;
+        if (da <= 0 || da >= 0xFF) return out;
+        byte[] payload = new byte[8];
+        Arrays.fill(payload, (byte) 0xFF);
+        payload[0] = (byte) (requestedPgn & 0xFF);
+        payload[1] = (byte) ((requestedPgn >>> 8) & 0xFF);
+        payload[2] = (byte) ((requestedPgn >>> 16) & 0xFF);
+        out.add(new CANFrame(buildCanId(priority, PGN_REQUEST, da, sa), true, payload));
+        return out;
+    }
+
+    /**
+     * 构造 Address Claimed 广播帧（PGN 0xEE00，DA=0xFF）。
+     * 数据 = 8 字节 J1939 NAME（小端）；name 必须 8 字节。
+     */
+    public static List<CANFrame> buildAddressClaimed(int priority, int sa, byte[] name) {
+        List<CANFrame> out = new ArrayList<>();
+        if (name == null || name.length != 8) return out;
+        out.add(new CANFrame(buildCanId(priority, PGN_ADDRESS_CLAIMED, 0xFF, sa), true, name.clone()));
         return out;
     }
 }

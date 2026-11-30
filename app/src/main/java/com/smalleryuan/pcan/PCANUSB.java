@@ -68,6 +68,10 @@ public class PCANUSB implements IPCANDevice {
     private static final int CMD_GET       = 1;
     private static final int CMD_SET       = 2;
 
+    // PCAN-USB 4.1 CAN Id tx extended flags (pcan_usb.c)：EXT 帧 ID 低位必须带 SRR+AT
+    private static final int TX_SRR = 0x01;
+    private static final int TX_AT  = 0x02;
+
     // Status/Length 标志 (参考 pcan_usb.c line 83-87)
     // bit7: STLN_WITH_TIMESTAMP (0x80) - 仅 INTERNAL 消息使用
     // bit6: STLN_INTERNAL_DATA (0x40)  - 1=状态消息, 0=普通 CAN 帧
@@ -449,9 +453,9 @@ public class PCANUSB implements IPCANDevice {
         frame[idx++] = sl;
 
         int rawId = f.id;
-        // 左移编码（不去设置SRR位），固件不会产生回显帧
-        // PCANBasic 默认行为：不请求回显
-        if (f.isExtended) { rawId = rawId << 3; }
+        // EXT 帧左移 3 位且低 2 位带 TX_SRR|TX_AT 标志（pcan_usb.c "CAN Id tx extended
+        // flags"，缺失时固件解析异常：ID 正确但 DLC/数据错乱）；STD 帧左移 5 位无标志
+        if (f.isExtended) { rawId = (rawId << 3) | TX_SRR | TX_AT; }
         else             { rawId = rawId << 5; }
 
         frame[idx++] = (byte) (rawId & 0xFF);

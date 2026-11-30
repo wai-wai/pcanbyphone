@@ -11,7 +11,8 @@ Android CAN 总线监控工具，通过 USB OTG 连接 PEAK PCAN 兼容 USB-CAN 
 - **帧发送**：8 通道发送页，支持单次发送与定时发送（可全选批量定时）
 - **ID 过滤**：精确（`123`）、范围（`100-1FF`，含端点）、掩码（`300:7F0`，即 `(id & 7F0) == 300`）三种语法，逗号组合；规则不可变快照，接收热路径无锁
 - **字节实时曲线**：位图弹窗中点击任一字节（或 B0~B7 选择钮）查看该字节的实时曲线，环形缓冲 300 点、纵轴自动缩放、30fps 节流，纯自绘无第三方依赖
-- **J1939 解析**（可选开关）：29 位 ID 参数组解析（P/PF/PS/SA/PGN）、常用 PGN/SA 名称、DM1/DM2 故障码（SPN/FMI/OC）、BAM 多包重组（3 秒超时）
+- **J1939 解析**（可选开关）：29 位 ID 参数组解析（P/PF/PS/SA/PGN）、常用 PGN/SA 名称、DM1/DM2 故障码（SPN/FMI/OC）、BAM 多包重组（3 秒超时）、Request PGN 请求与 ACK/NAK 应答解码、Address Claimed（0xEE00）NAME 64 位设备名解码与地址声明表
+- **J1939 发送**：发送面板支持单帧/TP.BAM 多包自动组包/TP.RTS 点对点（接收侧自动回 CTS/EOM）/Request PGN 请求模式、定时发送与配置持久化
 - **DBC 文件加载**：SAF 选择 `.dbc` 文件，位图弹窗实时显示信号名=物理值+单位；支持大小端/有符号/factor+offset；URI 持久化，重启自动恢复
 - **日志记录**：Room 数据库持久化，仅保留最近 1 小时（每 5 分钟自动清理），支持分页预览与 CSV 导出
 - **波特率**：5K ~ 1M 全档位
@@ -46,7 +47,7 @@ app/src/main/java/com/smalleryuan/pcan/
 ├── DBHelper.java            # 日志数据库门面
 ├── filter/CanIdFilter.java  # ID 过滤（精确/范围/掩码）
 ├── view/CurveView.java      # 字节实时曲线自绘控件
-├── j1939/                   # J1939 协议解析（PGN/SA/DM1/TP 多包）
+├── j1939/                   # J1939 协议解析与编码（PGN/SA/DM1/TP 多包/Request/地址声明）
 ├── dbc/DbcParser.java       # DBC 文件解析（信号/物理值换算）
 ├── ui/LogManagerController.java  # 日志管理面板
 ├── adapter/                 # 合并/实时列表 RecyclerView 适配器
@@ -100,6 +101,7 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 
 ## Release
 
+- [v1.4.3](release/PCAN-USB-v1.4.3.apk)：DBC MUX 多路复用组选择与 VAL_ 值表文字；J1939 Request PGN 请求发送（0xEA00）与 ACK/NAK 应答解码；TP.RTS 点对点多包发送 + 接收侧自动应答 CTS/EOM；Address Claimed（0xEE00）NAME 64 位设备名解码、地址声明表与广播发送；全部以 61 项单元测试验证
 - [v1.4.2](release/PCAN-USB-v1.4.2.apk)：过滤功能重构——使能开关 + 勾选式规则列表（暂停后长按报文加入，手动输入精确/范围/掩码）；被过滤帧仍全量入库（导出/历史可查完整总线数据），RX 计数统计全部帧；日志管理新增条数/占用空间统计；修复高密度屏 UI 裁切（位图弹窗 B0~B7 与数据位、预览弹窗按钮）
 - [v1.4.1](release/PCAN-USB-v1.4.1.apk)：J1939 发送接入监控页 TX 统计/列表（与 8 通道发送同链路）
 - [v1.4](https://gitee.com/smalleryuan/pcan-os/releases/tag/v1.4)：J1939 协议发送面板（PGN/P/SA/DA 配置、TP.BAM 多包自动组包、定时发送）；适配 Android 15 强制 edge-to-edge，修复监控页被状态栏遮挡

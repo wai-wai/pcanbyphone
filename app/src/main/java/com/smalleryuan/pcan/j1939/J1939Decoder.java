@@ -1,6 +1,10 @@
 package com.smalleryuan.pcan.j1939;
 
+import com.smalleryuan.pcan.CANFrame;
+
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -66,6 +70,9 @@ public final class J1939Decoder {
         PGN_NAMES.put(0xF802, "CCS1");
         PGN_NAMES.put(0xEC00, "TP.CM");
         PGN_NAMES.put(0xEB00, "TP.DT");
+        PGN_NAMES.put(0xEA00, "Request");
+        PGN_NAMES.put(0xE800, "ACK/NAK");
+        PGN_NAMES.put(0xEE00, "AddrClaim");
         PGN_NAMES.put(0xFECA, "DM1");
         PGN_NAMES.put(0xFECB, "DM2");
         PGN_NAMES.put(0xFECC, "DM3");
@@ -135,7 +142,147 @@ public final class J1939Decoder {
             String dm = decodeDtcList(data, dlc);
             if (dm != null) sb.append('\n').append(info.pgn == 0xFECA ? "DM1" : "DM2").append(": ").append(dm);
         }
+        if (info.pgn == 0xEA00 && data != null && dlc >= 3) {
+            // Request：数据 = 被请求PGN（3字节小端）+ 0xFF×5
+            int reqPgn = (data[0] & 0xFF) | (data[1] & 0xFF) << 8 | (data[2] & 0xFF) << 16;
+            sb.append('\n').append("请求PGN:0x").append(String.format("%05X", reqPgn));
+            String rn = pgnName(reqPgn);
+            if (!rn.isEmpty()) sb.append(' ').append(rn);
+        }
+        if (info.pgn == 0xE800 && data != null && dlc >= 5) {
+            // ACK/NAK 应答：byte0=控制, byte1=组功能, byte2-4=被应答PGN（小端）
+            int ctrl = data[0] & 0xFF;
+            String ctrlName = ctrl == 0 ? "ACK(肯定应答)"
+                    : ctrl == 1 ? "NAK(否定应答)"
+                    : ctrl == 2 ? "访问拒绝"
+                    : ctrl == 3 ? "无法响应"
+                    : String.format("控制%02X", ctrl);
+            int ackPgn = (data[2] & 0xFF) | (data[3] & 0xFF) << 8 | (data[4] & 0xFF) << 16;
+            sb.append('\n').append("应答[").append(ctrlName).append("] PGN:0x")
+              .append(String.format("%05X", ackPgn));
+            String an = pgnName(ackPgn);
+            if (!an.isEmpty()) sb.append(' ').append(an);
+        }
+        if (info.pgn == 0xEE00 && data != null && dlc >= 8) {
+            AddressClaimedInfo claim = decodeAddressClaimed(data, dlc);
+            sb.append('\n').append("NAME: ").append(claim.toText());
+            // 记录到地址表（SA → NAME）
+            AddressClaimTable.getInstance().put(info.sa, claim.name, System.currentTimeMillis());
+        }
         return sb.toString();
+    }
+
+    // ---------------- Address Claimed（PGN 0xEE00）----------------
+
+    /**
+     * J1939 NAME 64位设备名解码。数据 8 字节小端组装为 64 位：
+     * identity(21b) | mfg(11b) | funcInst(3b) | ecuInst(3b) | res(1b) | aac(1b)
+     * | indGroup(3b) | vehSys(7b) | vehSysInst(4b) | func(8b)
+     */
+    public static final class AddressClaimedInfo {
+        public final long name;        // 原始 64 位 NAME
+        public final int identity;     // 设备编号（21bit）
+        public final int manufacturer; // 厂商代码（11bit）
+        public final int funcInstance; // 功能实例（3bit）
+        public final int ecuInstance;  // ECU 实例（3bit）
+        public final boolean reserved; // 保留位
+        public final boolean aac;      // 自配置能力（1=可自配置）
+        public final int industryGroup;// 行业组（3bit）
+        public final int vehicleSystem;// 车辆系统（7bit）
+        public final int vehicleSystemInstance; // 车辆系统实例（4bit）
+        public final int function;     // 功能（8bit）
+
+        AddressClaimedInfo(long name, int identity, int manufacturer, int funcInstance,
+                           int ecuInstance, boolean reserved, boolean aac, int industryGroup,
+                           int vehicleSystem, int vehicleSystemInstance, int function) {
+            this.name = name;
+            this.identity = identity;
+            this.manufacturer = manufacturer;
+            this.funcInstance = funcInstance;
+            this.ecuInstance = ecuInstance;
+            this.reserved = reserved;
+            this.aac = aac;
+            this.industryGroup = industryGroup;
+            this.vehicleSystem = vehicleSystem;
+            this.vehicleSystemInstance = vehicleSystemInstance;
+            this.function = function;
+        }
+
+        /** 单行文本：ID=21 MFG=33 Func=128 FI=0 EI=0 AAC=1 IG=0 VS=0 VI=0 */
+        public String toText() {
+            return "ID=" + identity + " MFG=" + manufacturer
+                    + " Func=" + function + " FI=" + funcInstance + " EI=" + ecuInstance
+                    + " AAC=" + (aac ? 1 : 0)
+                    + " IG=" + industryGroup + " VS=" + vehicleSystem
+                    + " VI=" + vehicleSystemInstance;
+        }
+    }
+
+    /** 8 字节小端 NAME → 分字段解码 */
+    public static AddressClaimedInfo decodeAddressClaimed(byte[] data, int dlc) {
+        if (data == null || dlc < 8) return null;
+        long v = 0;
+        for (int i = 7; i >= 0; i--) {
+            v = (v << 8) | (data[i] & 0xFFL);
+        }
+        int identity = (int) (v & 0x1FFFFF);
+        int mfg = (int) ((v >>> 21) & 0x7FF);
+        int funcInst = (int) ((v >>> 32) & 0x7);
+        int ecuInst = (int) ((v >>> 35) & 0x7);
+        boolean res = ((v >>> 38) & 1) != 0;
+        boolean aac = ((v >>> 39) & 1) != 0;
+        int indGroup = (int) ((v >>> 40) & 0x7);
+        int vehSys = (int) ((v >>> 43) & 0x7F);
+        int vehSysInst = (int) ((v >>> 50) & 0xF);
+        int func = (int) ((v >>> 56) & 0xFF);
+        return new AddressClaimedInfo(v, identity, mfg, funcInst, ecuInst, res, aac,
+                indGroup, vehSys, vehSysInst, func);
+    }
+
+    /**
+     * Address Claim 地址表（SA → NAME + 时间戳）。收到 0xEE00 时记录，
+     * 供 UI/摘要查询在线设备。进程级单例。
+     */
+    public static final class AddressClaimTable {
+        private static final AddressClaimTable INSTANCE = new AddressClaimTable();
+
+        public static final class Entry {
+            public final long name;
+            public final long timestampMs;
+
+            Entry(long name, long timestampMs) {
+                this.name = name;
+                this.timestampMs = timestampMs;
+            }
+        }
+
+        private final Map<Integer, Entry> claims = new HashMap<>();
+
+        private AddressClaimTable() {
+        }
+
+        public static AddressClaimTable getInstance() {
+            return INSTANCE;
+        }
+
+        /** 记录/覆盖地址声明 */
+        public synchronized void put(int sa, long name, long timestampMs) {
+            claims.put(sa & 0xFF, new Entry(name, timestampMs));
+        }
+
+        /** 查询某地址的 NAME，无声明返回 null */
+        public synchronized Entry get(int sa) {
+            return claims.get(sa & 0xFF);
+        }
+
+        /** 快照：地址 → Entry */
+        public synchronized Map<Integer, Entry> getClaims() {
+            return new HashMap<>(claims);
+        }
+
+        public synchronized void clear() {
+            claims.clear();
+        }
     }
 
     /**
@@ -179,6 +326,8 @@ public final class J1939Decoder {
         int totalLen;
         int totalPackets;
         int received;
+        boolean p2p;    // RTS 点对点会话（需自动应答 CTS/EOM）
+        int myAddr;     // 点对点会话中我方地址（RTS 帧的目标地址）
         byte[] payload;
         long lastUpdateMs;
     }
@@ -186,14 +335,28 @@ public final class J1939Decoder {
     private static final long TP_TIMEOUT_MS = 3000;
 
     /**
-     * BAM 多包重组器。feed 每一帧（仅 RX 方向），返回 Completed 表示一条完整消息组装完毕。
-     * 仅支持广播宣告（BAM，PS=0xFF）；超过 3 秒未完成的会话自动丢弃。
+     * TP 多包重组器（BAM 广播 + RTS/CTS 点对点）。feed 每一帧（仅 RX 方向），
+     * 返回 Completed 表示一条完整消息组装完毕。
+     *  - BAM（TP.CM ctrl=0x20，PS=0xFF）：仅重组，不应答
+     *  - RTS（TP.CM ctrl=0x10，PS≠0xFF）：建会话并自动生成 CTS 应答（全部包接受），
+     *    收齐后生成 EOM ACK 应答；应答帧通过 drainResponses 取出，
+     *    由调用方在发送线程串行写出。
+     * 超过 3 秒未完成的会话自动丢弃。
      */
     public static class TPAssembler {
         private final Map<Integer, TPState> states = new HashMap<>();
+        private final List<CANFrame> responses = new ArrayList<>();
 
         public synchronized void reset() {
             states.clear();
+            responses.clear();
+        }
+
+        /** @return 自动应答帧（CTS/EOM），调用方需在发送线程串行写出 */
+        public synchronized List<CANFrame> drainResponses() {
+            List<CANFrame> out = new ArrayList<>(responses);
+            responses.clear();
+            return out;
         }
 
         /** @return 消息完成时返回 Completed，否则 null */
@@ -204,10 +367,11 @@ public final class J1939Decoder {
 
             Info info = decode(canId);
             if (info.pduFormat == 0xEC) { // TP.CM
-                if (info.pduSpecific != 0xFF) return null; // 仅 BAM
                 int ctrl = data[0] & 0xFF;
-                if (ctrl == 0x20) { // BAM 宣告
+                if (ctrl == 0x20 || ctrl == 0x10) { // BAM / RTS 宣告
                     if (dlc < 8) return null;
+                    boolean p2p = ctrl == 0x10;
+                    if (p2p && info.pduSpecific == 0xFF) return null; // RTS 必须点对点
                     TPState s = new TPState();
                     s.totalLen = (data[1] & 0xFF) | (data[2] & 0xFF) << 8;
                     s.totalPackets = data[3] & 0xFF;
@@ -216,15 +380,18 @@ public final class J1939Decoder {
                     s.payload = new byte[s.totalLen];
                     java.util.Arrays.fill(s.payload, (byte) 0xFF);
                     s.received = 0;
+                    s.p2p = p2p;
+                    s.myAddr = info.pduSpecific;
                     s.lastUpdateMs = nowMs;
                     states.put(info.sa, s);
-                } else if (ctrl == 0x13 || ctrl == 0xFF) { // EOM ACK / Abort
+                    if (p2p) enqueueCts(info.sa, info.pduSpecific, s);
+                } else if (ctrl == 0x13 || ctrl == 0xFF) { // EOM ACK / Abort 清会话
                     states.remove(info.sa);
                 }
+                // CTS(0x11) 为发送方收到的许可，接收重组无需处理
                 return null;
             }
-            if (info.pduFormat == 0xEB) { // TP.DT
-                if (info.pduSpecific != 0xFF) return null;
+            if (info.pduFormat == 0xEB) { // TP.DT：BAM(PS=FF) 与点对点(PS=我方) 均按 SA 查会话
                 TPState s = states.get(info.sa);
                 if (s == null) return null;
                 int seq = data[0] & 0xFF;
@@ -237,10 +404,40 @@ public final class J1939Decoder {
                 s.lastUpdateMs = nowMs;
                 if (s.received >= s.totalPackets) {
                     states.remove(info.sa);
+                    if (s.p2p) enqueueEom(info.sa, s.myAddr, s);
                     return new Completed(s.pgn, info.sa, s.payload);
                 }
             }
             return null;
+        }
+
+        /** RTS → CTS 应答：全部包接受，从第 1 包开始 */
+        private void enqueueCts(int peerSa, int myAddr, TPState s) {
+            byte[] cts = new byte[8];
+            java.util.Arrays.fill(cts, (byte) 0xFF);
+            cts[0] = 0x11;
+            cts[1] = (byte) s.totalPackets;
+            cts[2] = 0x01;
+            cts[5] = (byte) (s.pgn & 0xFF);
+            cts[6] = (byte) ((s.pgn >>> 8) & 0xFF);
+            cts[7] = (byte) ((s.pgn >>> 16) & 0xFF);
+            int canId = J1939Encoder.buildCanId(6, J1939Encoder.PGN_TP_CM, peerSa, myAddr);
+            responses.add(new CANFrame(canId, true, cts));
+        }
+
+        /** 点对点收齐 → EOM ACK 应答 */
+        private void enqueueEom(int peerSa, int myAddr, TPState s) {
+            byte[] eom = new byte[8];
+            java.util.Arrays.fill(eom, (byte) 0xFF);
+            eom[0] = 0x13;
+            eom[1] = (byte) (s.totalLen & 0xFF);
+            eom[2] = (byte) ((s.totalLen >>> 8) & 0xFF);
+            eom[3] = (byte) s.totalPackets;
+            eom[5] = (byte) (s.pgn & 0xFF);
+            eom[6] = (byte) ((s.pgn >>> 8) & 0xFF);
+            eom[7] = (byte) ((s.pgn >>> 16) & 0xFF);
+            int canId = J1939Encoder.buildCanId(6, J1939Encoder.PGN_TP_CM, peerSa, myAddr);
+            responses.add(new CANFrame(canId, true, eom));
         }
     }
 }

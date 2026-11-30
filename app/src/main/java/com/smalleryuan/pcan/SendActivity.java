@@ -59,7 +59,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
     // ---------------- J1939 发送面板 ----------------
     private EditText etJ1939Pgn, etJ1939Priority, etJ1939Sa, etJ1939Da, etJ1939Data, etJ1939Interval;
     private TextView tvJ1939PgnName, tvJ1939Status, tvJ1939Preview;
-    private CheckBox cbJ1939Auto;
+    private CheckBox cbJ1939Auto, cbJ1939Request, cbJ1939Rts;
     private final ScheduledExecutorService j1939Scheduler = Executors.newSingleThreadScheduledExecutor();
     private ScheduledFuture<?> j1939Task;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -321,6 +321,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         for (int i = 0; i < 8; i++) {
             updateConfigFromUI(i);
         }
+        saveJ1939Prefs();
     }
 
     @Override
@@ -353,6 +354,8 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         tvJ1939Status = findViewById(R.id.j1939_status);
         tvJ1939Preview = findViewById(R.id.j1939_preview);
         cbJ1939Auto = findViewById(R.id.j1939_auto);
+        cbJ1939Request = findViewById(R.id.j1939_request);
+        cbJ1939Rts = findViewById(R.id.j1939_rts);
         ImageButton btnSend = findViewById(R.id.j1939_send);
 
         SharedPreferences sp = getSharedPreferences("j1939_send", MODE_PRIVATE);
@@ -372,6 +375,12 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         };
         etJ1939Pgn.addTextChangedListener(watcher);
         etJ1939Data.addTextChangedListener(watcher);
+        etJ1939Priority.addTextChangedListener(watcher);
+        etJ1939Sa.addTextChangedListener(watcher);
+        etJ1939Da.addTextChangedListener(watcher);
+        cbJ1939Request.setOnCheckedChangeListener(createRequestListener());
+        cbJ1939Rts.setOnCheckedChangeListener(createRtsListener());
+        updateRequestModeUI();
         updateJ1939Preview();
 
         btnSend.setOnClickListener(v -> sendJ1939Payload(true));
@@ -389,6 +398,79 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         if (sp.getBoolean("auto", false)) {
             cbJ1939Auto.setChecked(true);
         }
+        if (sp.getBoolean("request", false)) {
+            cbJ1939Request.setChecked(true);
+        }
+        if (sp.getBoolean("rts", false) && !sp.getBoolean("request", false)) {
+            cbJ1939Rts.setChecked(true);
+        }
+    }
+
+    /** 请求模式与 RTS/CTS 互斥：勾选一方时自动取消另一方 */
+    private android.widget.CompoundButton.OnCheckedChangeListener createRequestListener() {
+        return (buttonView, isChecked) -> {
+            if (isChecked && cbJ1939Rts.isChecked()) {
+                cbJ1939Rts.setOnCheckedChangeListener(null);
+                cbJ1939Rts.setChecked(false);
+                cbJ1939Rts.setOnCheckedChangeListener(createRtsListener());
+            }
+            updateRequestModeUI();
+            saveJ1939Prefs();
+        };
+    }
+
+    private android.widget.CompoundButton.OnCheckedChangeListener createRtsListener() {
+        return (buttonView, isChecked) -> {
+            if (isChecked && cbJ1939Request.isChecked()) {
+                cbJ1939Request.setOnCheckedChangeListener(null);
+                cbJ1939Request.setChecked(false);
+                cbJ1939Request.setOnCheckedChangeListener(createRequestListener());
+                updateRequestModeUI();
+            }
+            updateJ1939Preview();
+            saveJ1939Prefs();
+        };
+    }
+
+    /** 请求模式切换：数据输入框禁用（PGN 框含义变为"被请求的 PGN"，数据自动构造） */
+    /**
+     * J1939 数据解析：支持 "01 02 03"（空格分隔）与 "010203"（连续 hex）两种格式，
+     * 空格分隔兼容 FrameConfig.parseDataString 行为（非法字节按 0），但解除 8 字节上限。
+     */
+    private static byte[] parseJ1939Data(String dataStr) {
+        String trimmed = dataStr == null ? "" : dataStr.trim();
+        if (trimmed.isEmpty()) return new byte[0];
+        if (trimmed.contains(" ")) {
+            String[] parts = trimmed.split("\\s+");
+            byte[] data = new byte[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                try {
+                    data[i] = (byte) Integer.parseInt(parts[i], 16);
+                } catch (NumberFormatException e) {
+                    data[i] = 0;
+                }
+            }
+            return data;
+        }
+        // 连续 hex：奇数长度补前导 0
+        String hex = (trimmed.length() % 2 != 0) ? "0" + trimmed : trimmed;
+        byte[] out = new byte[hex.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            try {
+                out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+            } catch (NumberFormatException e) {
+                out[i] = 0;
+            }
+        }
+        return out;
+    }
+
+    private void updateRequestModeUI() {
+        if (cbJ1939Request == null || etJ1939Data == null) return;
+        boolean requestMode = cbJ1939Request.isChecked();
+        etJ1939Data.setEnabled(!requestMode);
+        etJ1939Data.setHint(requestMode ? "请求模式：数据自动构造" : "数据 (>8字节自动BAM多包)");
+        updateJ1939Preview();
     }
 
     private void updateJ1939Preview() {
@@ -396,17 +478,36 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         String preview = "";
         try {
             int pgn = Integer.parseInt(etJ1939Pgn.getText().toString().trim(), 16);
-            name = J1939Decoder.pgnName(pgn);
             int p = parseHexOr(etJ1939Priority.getText().toString(), 6);
             int sa = parseHexOr(etJ1939Sa.getText().toString(), 0xF0);
             int da = parseHexOr(etJ1939Da.getText().toString(), 0xFF);
-            int canId = J1939Encoder.buildCanId(p, pgn, da, sa);
-            preview = String.format("ID=0x%08X", canId);
-            byte[] payload = FrameConfig.parseDataString(etJ1939Data.getText().toString());
-            if (payload.length > 8) {
-                preview += " (BAM " + ((payload.length + 6) / 7 + 1) + "帧)";
-            } else if (name.isEmpty()) {
-                name = String.format("PGN=%X", pgn);
+            boolean requestMode = cbJ1939Request != null && cbJ1939Request.isChecked();
+            boolean rtsMode = !requestMode && cbJ1939Rts != null && cbJ1939Rts.isChecked();
+            if (requestMode) {
+                // 请求模式：PGN 框 = 被请求的 PGN，实际发送 PGN 0xEA00 点对点请求帧
+                int canId = J1939Encoder.buildCanId(p, J1939Encoder.PGN_REQUEST, da, sa);
+                preview = String.format("ID=0x%08X Request", canId);
+                name = "请求 " + (J1939Decoder.pgnName(pgn).isEmpty()
+                        ? String.format("PGN=%X", pgn) : J1939Decoder.pgnName(pgn));
+            } else if (rtsMode) {
+                // RTS/CTS 点对点多包模式
+                int canId = J1939Encoder.buildCanId(p, pgn, da, sa);
+                int len = parseJ1939Data(etJ1939Data.getText().toString()).length;
+                preview = String.format("ID=0x%08X RTS", canId);
+                if (len > 8) preview += " " + ((len + 6) / 7 + 1) + "帧(等CTS)";
+                name = J1939Decoder.pgnName(pgn).isEmpty()
+                        ? String.format("PGN=%X", pgn) : J1939Decoder.pgnName(pgn);
+            } else {
+                int canId = J1939Encoder.buildCanId(p, pgn, da, sa);
+                preview = String.format("ID=0x%08X", canId);
+                byte[] payload = parseJ1939Data(etJ1939Data.getText().toString());
+                if (payload.length > 8) {
+                    preview += " (BAM " + ((payload.length + 6) / 7 + 1) + "帧)";
+                }
+                if (name.isEmpty()) {
+                    name = J1939Decoder.pgnName(pgn).isEmpty()
+                            ? String.format("PGN=%X", pgn) : J1939Decoder.pgnName(pgn);
+                }
             }
         } catch (Exception ignored) {
         }
@@ -425,12 +526,15 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
     private void sendJ1939Payload(boolean manual) {
         int pgn, p, sa, da;
         byte[] payload;
+        boolean requestMode, rtsMode;
         try {
             pgn = Integer.parseInt(etJ1939Pgn.getText().toString().trim(), 16);
             p = parseHexOr(etJ1939Priority.getText().toString(), 6) & 0x7;
             sa = parseHexOr(etJ1939Sa.getText().toString(), 0xF0);
             da = parseHexOr(etJ1939Da.getText().toString(), 0xFF);
-            payload = FrameConfig.parseDataString(etJ1939Data.getText().toString());
+            payload = parseJ1939Data(etJ1939Data.getText().toString());
+            requestMode = cbJ1939Request.isChecked();
+            rtsMode = !requestMode && cbJ1939Rts.isChecked();
         } catch (Exception e) {
             Toast.makeText(this, "J1939 参数无效", Toast.LENGTH_SHORT).show();
             return;
@@ -439,18 +543,42 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
             Toast.makeText(this, "PGN 无效", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (payload.length == 0 || payload.length > J1939Encoder.BAM_MAX_PAYLOAD) {
-            Toast.makeText(this, "数据长度无效（1~1785 字节）", Toast.LENGTH_SHORT).show();
-            return;
+
+        final List<CANFrame> frames;
+        if (requestMode) {
+            // 请求模式：发送 Request PGN(0xEA00) 点对点请求帧，DA 必填
+            frames = J1939Encoder.buildRequestFrames(p, pgn, da, sa);
+            if (frames.isEmpty()) {
+                Toast.makeText(this, "请求模式需指定目标地址 DA（01~FE）", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } else if (rtsMode && payload.length > 8) {
+            // RTS/CTS 点对点多包：>8 字节走 TP.CM(RTS) + TP.DT，DA 必填
+            frames = J1939Encoder.buildRtsFrames(p, pgn, da, sa, payload);
+            if (frames.isEmpty()) {
+                Toast.makeText(this, "RTS/CTS 需指定目标地址 DA（01~FE）", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } else {
+            if (payload.length == 0 || payload.length > J1939Encoder.BAM_MAX_PAYLOAD) {
+                Toast.makeText(this, "数据长度无效（1~1785 字节）", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            frames = J1939Encoder.buildFrames(p, pgn, da, sa, payload);
+            if (frames.isEmpty()) {
+                Toast.makeText(this, "数据长度无效（1~1785 字节）", Toast.LENGTH_SHORT).show();
+                return;
+            }
         }
 
-        final int fPgn = pgn, fP = p, fSa = sa, fDa = da;
-        final byte[] fPayload = payload;
-        final int msgCanId = J1939Encoder.buildCanId(fP, fPgn, fDa, fSa);
+        final boolean fRequest = requestMode;
+        final boolean fRts = rtsMode;
+        final int msgCanId = frames.get(0).id;
+        // 单帧取实际帧数据（请求/RTS 宣告帧数据），BAM/RTS 多帧取完整载荷
+        final byte[] txPayload = frames.size() == 1 ? frames.get(0).data : payload;
         j1939Scheduler.execute(() -> {
             IPCANDevice device = PCANDeviceHolder.getInstance().getDevice();
             boolean ok = device != null && device.isOpened();
-            List<CANFrame> frames = J1939Encoder.buildFrames(fP, fPgn, fDa, fSa, fPayload);
             if (ok) {
                 for (int i = 0; i < frames.size(); i++) {
                     device.write(frames.get(i));
@@ -463,9 +591,9 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
                     }
                 }
                 // 通知监控页统计/显示本次 TX（数据为完整载荷，合并列表按消息 ID 聚合）
-                TimerManager.getInstance().notifyExternalTx(msgCanId, true, fPayload);
+                TimerManager.getInstance().notifyExternalTx(msgCanId, true, txPayload);
             }
-            logJ1939Tx(frames.isEmpty() ? 0 : frames.get(frames.size() - 1).id, fPayload);
+            logJ1939Tx(msgCanId, txPayload);
             j1939SendCount++;
             final String msg;
             final int color;
@@ -473,10 +601,13 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
                 msg = "设备未打开";
                 color = getColor(R.color.red);
             } else if (frames.size() > 1) {
-                msg = "已发送 (" + j1939SendCount + ") BAM" + frames.size() + "帧";
+                msg = fRts ? "已发送RTS (" + j1939SendCount + ") " + frames.size() + "帧"
+                        : "已发送 (" + j1939SendCount + ") BAM" + frames.size() + "帧";
                 color = getColor(R.color.green);
             } else {
-                msg = "已发送 (" + j1939SendCount + ")";
+                msg = fRequest ? "已发送请求 (" + j1939SendCount + ") 等待ACK"
+                        : fRts ? "已发送RTS (" + j1939SendCount + ") " + frames.size() + "帧"
+                        : "已发送 (" + j1939SendCount + ")";
                 color = getColor(R.color.green);
             }
             uiHandler.post(() -> {
@@ -548,6 +679,8 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
                 .putString("data", etJ1939Data.getText().toString().trim())
                 .putInt("interval", parseOr(etJ1939Interval.getText().toString(), 1000))
                 .putBoolean("auto", cbJ1939Auto.isChecked())
+                .putBoolean("request", cbJ1939Request.isChecked())
+                .putBoolean("rts", cbJ1939Rts.isChecked())
                 .apply();
     }
 

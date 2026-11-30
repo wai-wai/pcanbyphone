@@ -970,6 +970,18 @@
                     android:gravity="center_vertical"
                     android:layout_marginTop="6dp">
                     <CheckBox
+                        android:id="@+id/j1939_request"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="请求模式"
+                        android:textSize="11sp"/>
+                    <CheckBox
+                        android:id="@+id/j1939_rts"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="RTS/CTS"
+                        android:textSize="11sp"/>
+                    <CheckBox
                         android:id="@+id/j1939_auto"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

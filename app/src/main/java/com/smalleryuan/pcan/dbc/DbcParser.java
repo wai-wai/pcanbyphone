@@ -1,13 +1,17 @@
 package com.smalleryuan.pcan.dbc;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * 极简 DBC 文件解析器：只提取 BO_（报文）与 SG_（信号）定义，
- * 支持大端（Motorola）/小端（Intel）、有符号、factor/offset 物理值换算。
- * 不支持多路复用（MUX）、VAL_ 值表、属性等高级特性。
+ * 极简 DBC 文件解析器：提取 BO_（报文）、SG_（信号）与 VAL_（值表）定义，
+ * 支持大端（Motorola）/小端（Intel）、有符号、factor/offset 物理值换算、
+ * MUX 多路复用（multiplexor M + 分组信号 mN，解码时按指示器当前值选择信号组）、
+ * VAL_ 枚举值表（解码文本追加可读文字）。
+ * 不支持 SG_MUL_VAL_ 扩展多路复用、属性等高级特性。
  */
 public final class DbcParser {
 
@@ -21,9 +25,16 @@ public final class DbcParser {
         public final double factor;
         public final double offset;
         public final String unit;
+        /** 是否多路复用指示器（SG_ name M : ...） */
+        public final boolean isMultiplexor;
+        /** 多路复用分组：-1=普通信号/指示器本身，>=0 表示属于 mN 组（N=该值） */
+        public final int muxGroup;
+        /** VAL_ 值表：原始值 → 可读文字 */
+        public final Map<Long, String> valueTable = new LinkedHashMap<>();
 
         DbcSignal(String name, int startBit, int length, boolean littleEndian,
-                  boolean signed, double factor, double offset, String unit) {
+                  boolean signed, double factor, double offset, String unit,
+                  boolean isMultiplexor, int muxGroup) {
             this.name = name;
             this.startBit = startBit;
             this.length = length;
@@ -32,6 +43,8 @@ public final class DbcParser {
             this.factor = factor;
             this.offset = offset;
             this.unit = unit;
+            this.isMultiplexor = isMultiplexor;
+            this.muxGroup = muxGroup;
         }
 
         /** 原始值 → 物理值 */
@@ -46,7 +59,7 @@ public final class DbcParser {
         public final boolean extended;
         public final String name;
         public final int dlc;
-        public final Map<String, DbcSignal> signals = new HashMap<>();
+        public final Map<String, DbcSignal> signals = new LinkedHashMap<>();
 
         DbcMessage(int id, boolean extended, String name, int dlc) {
             this.id = id;
@@ -58,7 +71,7 @@ public final class DbcParser {
 
     /** 解析结果 */
     public static final class DbcFile {
-        public final Map<Integer, DbcMessage> messages = new HashMap<>();
+        public final Map<Integer, DbcMessage> messages = new LinkedHashMap<>();
         public String fileName = "";
 
         public DbcMessage find(int frameId) {
@@ -70,7 +83,7 @@ public final class DbcParser {
     }
 
     /**
-     * 解析 DBC 文本内容。只处理 BO_/SG_ 行，其余行忽略。
+     * 解析 DBC 文本内容。处理 BO_/SG_/VAL_ 行，其余行忽略。
      * @return 解析结果（即使部分行失败也返回已解析内容）
      */
     public static DbcFile parse(String text) {
@@ -84,6 +97,8 @@ public final class DbcParser {
                 current = parseBo(line, file);
             } else if (line.startsWith("SG_ ") && current != null) {
                 parseSg(line, current);
+            } else if (line.startsWith("VAL_ ")) {
+                parseVal(line, file);
             }
         }
         return file;
@@ -112,18 +127,37 @@ public final class DbcParser {
         }
     }
 
-    /** SG_ EngineSpeed : 24|16@1+ (0.125,0) [-250|250] "rpm"  VDS EBC1 */
+    /**
+     * SG_ 信号行解析。DBC 标准语法：
+     *   SG_ SignalName : start|len@order+sign (factor,offset) [min|max] "unit"  节点
+     *   SG_ SignalName M : ...        多路复用指示器（multiplexor）
+     *   SG_ SignalName m1 : ...       属于指示器值 1 的分组信号
+     *   SG_ SignalName m1M : ...      扩展多路复用（按普通分组处理）
+     */
     private static void parseSg(String line, DbcMessage msg) {
         try {
             String body = line.substring(4);
             int colon = body.indexOf(':');
             if (colon < 0) return;
-            String name = body.substring(0, colon).trim();
-            // 跳过多路复用标记（m1/M）
-            if (name.contains(" ")) {
-                name = name.split("\\s+")[1]; // "m1 SignalName" → 取真正的名字
-            }
+            String head = body.substring(0, colon).trim();
             String def = body.substring(colon + 1).trim();
+
+            // 信号名 + 可选多路复用指示符（名字在前，指示符在后）
+            String[] headParts = head.split("\\s+");
+            String name = headParts[0];
+            boolean isMultiplexor = false;
+            int muxGroup = -1;
+            if (headParts.length >= 2) {
+                String token = headParts[1];
+                if (token.equals("M")) {
+                    isMultiplexor = true;
+                } else if (token.startsWith("m") && token.length() > 1) {
+                    try {
+                        muxGroup = Integer.parseInt(token.substring(1).replace("M", ""));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
 
             // 起始位定义 startBit|len@order+sign
             int bar = def.indexOf('|');
@@ -159,9 +193,51 @@ public final class DbcParser {
             }
 
             msg.signals.put(name, new DbcSignal(name, startBit, len, littleEndian,
-                    signed, factor, offset, unit));
+                    signed, factor, offset, unit, isMultiplexor, muxGroup));
         } catch (Exception e) {
             // 跳过无法解析的信号
+        }
+    }
+
+    /**
+     * VAL_ 值表行解析：VAL_ <报文ID> <信号名> 0 "文字0" 1 "文字1" ... ;
+     * 仅处理信号值表（环境变量值表忽略）；报文ID按 BO_ 中的原始值匹配（含扩展位）。
+     */
+    private static void parseVal(String line, DbcFile file) {
+        try {
+            String body = line.substring(5).trim();
+            int sp = body.indexOf(' ');
+            if (sp < 0) return;
+            long rawId = Long.parseLong(body.substring(0, sp).trim());
+            DbcMessage msg = file.messages.get((int) (rawId & 0x1FFFFFFFL));
+            if (msg == null) return;
+
+            String rest = body.substring(sp + 1).trim();
+            int sp2 = rest.indexOf(' ');
+            if (sp2 < 0) return;
+            String sigName = rest.substring(0, sp2).trim();
+            DbcSignal sig = msg.signals.get(sigName);
+            if (sig == null) return;
+
+            String tail = rest.substring(sp2 + 1).trim();
+            if (tail.endsWith(";")) tail = tail.substring(0, tail.length() - 1).trim();
+            // 成对解析：数值 "文字"
+            int i = 0;
+            while (i < tail.length()) {
+                while (i < tail.length() && Character.isWhitespace(tail.charAt(i))) i++;
+                if (i >= tail.length()) break;
+                int vs = i;
+                while (i < tail.length() && !Character.isWhitespace(tail.charAt(i))) i++;
+                long val = Long.parseLong(tail.substring(vs, i).trim());
+                while (i < tail.length() && Character.isWhitespace(tail.charAt(i))) i++;
+                if (i >= tail.length() || tail.charAt(i) != '"') break;
+                int q2 = tail.indexOf('"', i + 1);
+                if (q2 < 0) break;
+                sig.valueTable.put(val, tail.substring(i + 1, q2));
+                i = q2 + 1;
+            }
+        } catch (Exception e) {
+            // 跳过无法解析的值表行
         }
     }
 
@@ -218,25 +294,44 @@ public final class DbcParser {
         return String.format(Locale.US, "%.3f", v);
     }
 
-    /** 单条信号解码文本："EngineSpeed = 1234.5 rpm" */
+    /** 单条信号解码文本："EngineSpeed = 1234.5 rpm"，有值表时追加枚举文字 */
     public static String decodeSignal(byte[] data, int dataLen, DbcSignal sig) {
-        double phys = extractPhysical(data, dataLen, sig);
-        return sig.name + " = " + formatPhysical(phys)
-                + (sig.unit == null || sig.unit.isEmpty() ? "" : " " + sig.unit);
+        long raw = extractRaw(data, dataLen, sig);
+        StringBuilder sb = new StringBuilder(sig.name).append(" = ")
+                .append(formatPhysical(sig.toPhysical(raw)));
+        if (sig.unit != null && !sig.unit.isEmpty()) sb.append(' ').append(sig.unit);
+        String text = sig.valueTable.get(raw);
+        if (text != null && !text.isEmpty()) sb.append(" (").append(text).append(')');
+        return sb.toString();
     }
 
-    /** 整条报文解码文本（每行一个信号，最多 maxSignals 行） */
+    /**
+     * 整条报文解码文本（每行一个信号，最多 maxSignals 行）。
+     * 含 MUX 时：先解码多路复用指示器的原始值，只显示普通信号 + 指示器 + 当前值对应分组的信号。
+     */
     public static String decodeMessage(DbcMessage msg, byte[] data, int dataLen, int maxSignals) {
-        StringBuilder sb = new StringBuilder();
-        int count = 0;
-        for (DbcSignal sig : msg.signals.values()) {
-            if (count >= maxSignals) {
-                sb.append('\n').append("…共").append(msg.signals.size()).append("个信号");
+        DbcSignal mux = null;
+        for (DbcSignal s : msg.signals.values()) {
+            if (s.isMultiplexor) {
+                mux = s;
                 break;
             }
-            if (count > 0) sb.append('\n');
-            sb.append(decodeSignal(data, dataLen, sig));
-            count++;
+        }
+        long muxVal = mux != null ? extractRaw(data, dataLen, mux) : 0;
+
+        List<DbcSignal> visible = new ArrayList<>();
+        for (DbcSignal s : msg.signals.values()) {
+            if (s.muxGroup >= 0 && s.muxGroup != muxVal) continue; // 非当前MUX组，隐藏
+            visible.add(s);
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < visible.size() && i < maxSignals; i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(decodeSignal(data, dataLen, visible.get(i)));
+        }
+        if (visible.size() > maxSignals) {
+            sb.append('\n').append("…共").append(visible.size()).append("个信号");
         }
         return sb.toString();
     }

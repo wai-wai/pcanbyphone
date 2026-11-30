@@ -84,6 +84,11 @@ public class TimerManager {
         }
     }
 
+    /** 在单调度线程上执行（PCANUSB.write 非线程安全，所有发送必须串行） */
+    public void executeOnScheduler(Runnable r) {
+        scheduler.execute(r);
+    }
+
     public void updateConfig(int slotIndex, FrameConfig config) {
         configs.put(slotIndex, config);
     }

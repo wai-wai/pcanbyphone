@@ -82,4 +82,94 @@ public class J1939EncoderTest {
         assertTrue(J1939Encoder.buildFrames(6, 0xFECA, 0xFF, 0xF0, new byte[0]).isEmpty());
         assertTrue(J1939Encoder.buildFrames(6, 0xFECA, 0xFF, 0xF0, new byte[1786]).isEmpty());
     }
+
+    @Test
+    public void request_pgn_frame() {
+        // 请求 ET1 (0xFEEC)，DA=0x01，SA=0xF0，P=6 → ID=0x18EA01F0
+        List<CANFrame> frames = J1939Encoder.buildRequestFrames(6, 0xFEEC, 0x01, 0xF0);
+        assertEquals(1, frames.size());
+        CANFrame f = frames.get(0);
+        assertEquals(0x18EA01F0, f.id);
+        assertTrue(f.isExtended);
+        assertEquals(8, f.dlc);
+        // 数据 = 被请求PGN（3字节小端）+ 0xFF×5
+        assertEquals(0xEC, f.data[0] & 0xFF);
+        assertEquals(0xFE, f.data[1] & 0xFF);
+        assertEquals(0x00, f.data[2] & 0xFF);
+        for (int i = 3; i < 8; i++) assertEquals(0xFF, f.data[i] & 0xFF);
+    }
+
+    @Test
+    public void request_pgn_invalid() {
+        // PGN 非法
+        assertTrue(J1939Encoder.buildRequestFrames(6, 0, 0x01, 0xF0).isEmpty());
+        assertTrue(J1939Encoder.buildRequestFrames(6, 0x20000, 0x01, 0xF0).isEmpty());
+        // DA 必填：广播 FF 或 0 拒绝
+        assertTrue(J1939Encoder.buildRequestFrames(6, 0xFEEC, 0xFF, 0xF0).isEmpty());
+        assertTrue(J1939Encoder.buildRequestFrames(6, 0xFEEC, 0x00, 0xF0).isEmpty());
+    }
+
+    @Test
+    public void rts_multi_frame() {
+        // 9 字节载荷 → RTS + 2 个 DT（DA=0x01 点对点）
+        byte[] payload = new byte[9];
+        for (int i = 0; i < 9; i++) payload[i] = (byte) (i + 1);
+        List<CANFrame> frames = J1939Encoder.buildRtsFrames(6, 0xFECA, 0x01, 0xF0, payload);
+
+        assertEquals(3, frames.size());
+
+        CANFrame rts = frames.get(0);
+        assertEquals(0x18EC01F0, rts.id);   // PS=DA=01 点对点
+        assertEquals(0x10, rts.data[0] & 0xFF); // RTS 控制字节
+        assertEquals(9, rts.data[1] & 0xFF);
+        assertEquals(0, rts.data[2] & 0xFF);
+        assertEquals(2, rts.data[3] & 0xFF);
+        assertEquals(0xFF, rts.data[4] & 0xFF);
+        assertEquals(0xCA, rts.data[5] & 0xFF);
+        assertEquals(0xFE, rts.data[6] & 0xFF);
+        assertEquals(0x00, rts.data[7] & 0xFF);
+
+        CANFrame dt1 = frames.get(1);
+        assertEquals(0x18EB01F0, dt1.id);
+        for (int i = 0; i < 7; i++) assertEquals(i + 1, dt1.data[i] & 0xFF);
+    }
+
+    @Test
+    public void rts_invalid() {
+        byte[] payload = new byte[9];
+        // DA 广播拒绝
+        assertTrue(J1939Encoder.buildRtsFrames(6, 0xFECA, 0xFF, 0xF0, payload).isEmpty());
+        assertTrue(J1939Encoder.buildRtsFrames(6, 0xFECA, 0x00, 0xF0, payload).isEmpty());
+        // 载荷非法
+        assertTrue(J1939Encoder.buildRtsFrames(6, 0xFECA, 0x01, 0xF0, null).isEmpty());
+        assertTrue(J1939Encoder.buildRtsFrames(6, 0xFECA, 0x01, 0xF0, new byte[1786]).isEmpty());
+        // ≤8 字节单帧直发（无需 TP）
+        List<CANFrame> single = J1939Encoder.buildRtsFrames(6, 0xFECA, 0x01, 0xF0, new byte[8]);
+        assertEquals(1, single.size());
+        assertEquals(0x18FECAF0, single.get(0).id);
+    }
+
+    @Test
+    public void address_claimed_frame() {
+        // P=6, SA=0xF0, 广播 DA=0xFF → ID = 0x18EEFFF0
+        byte[] name = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, (byte) 0x88};
+        List<CANFrame> frames = J1939Encoder.buildAddressClaimed(6, 0xF0, name);
+        assertEquals(1, frames.size());
+        CANFrame f = frames.get(0);
+        assertEquals(0x18EEFFF0, f.id);
+        assertTrue(f.isExtended);
+        assertEquals(8, f.dlc);
+        for (int i = 0; i < 8; i++) assertEquals(name[i] & 0xFF, f.data[i] & 0xFF);
+
+        // 与解码器往返一致：解码出 NAME 相同
+        J1939Decoder.AddressClaimedInfo info = J1939Decoder.decodeAddressClaimed(f.data, 8);
+        assertEquals(0x8877665544332211L, info.name);
+    }
+
+    @Test
+    public void address_claimed_invalid() {
+        assertTrue(J1939Encoder.buildAddressClaimed(6, 0xF0, null).isEmpty());
+        assertTrue(J1939Encoder.buildAddressClaimed(6, 0xF0, new byte[7]).isEmpty());
+        assertTrue(J1939Encoder.buildAddressClaimed(6, 0xF0, new byte[9]).isEmpty());
+    }
 }

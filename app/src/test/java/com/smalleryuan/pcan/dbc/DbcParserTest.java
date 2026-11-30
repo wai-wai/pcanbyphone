@@ -1,6 +1,7 @@
 package com.smalleryuan.pcan.dbc;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -145,5 +146,139 @@ public class DbcParserTest {
         DbcParser.DbcSignal speed = file.find(0x0CF00400).signals.get("EngineSpeed");
         byte[] data = new byte[8];
         assertEquals(0, DbcParser.extractRaw(data, 4, speed));
+    }
+
+    // ---------------- MUX 多路复用 ----------------
+
+    private static final String MUX_DBC =
+            "BO_ 100 MuxMsg: 8 ECU1\n"
+            + " SG_ MuxSelect M : 0|8@1+ (1,0) [0|2] \"\"  ECU2\n"
+            + " SG_ Voltage m1 : 8|16@1+ (0.1,0) [0|1000] \"V\"  ECU2\n"
+            + " SG_ Current m1 : 24|16@1+ (0.01,0) [0|600] \"A\"  ECU2\n"
+            + " SG_ Temperature m2 : 8|16@1- (0.1,-40) [-40|200] \"degC\"  ECU2\n"
+            + " SG_ Timestamp : 40|16@1+ (1,0) [0|65535] \"s\"  ECU2\n";
+
+    @Test
+    public void parseMuxSignals() {
+        DbcParser.DbcFile file = DbcParser.parse(MUX_DBC);
+        DbcParser.DbcMessage msg = file.find(100);
+        assertEquals(5, msg.signals.size());
+        DbcParser.DbcSignal mux = msg.signals.get("MuxSelect");
+        assertNotNull(mux);
+        assertTrue(mux.isMultiplexor);
+        assertEquals(-1, mux.muxGroup);
+        assertTrue(msg.signals.get("Voltage").muxGroup == 1);
+        assertFalse(msg.signals.get("Voltage").isMultiplexor);
+        assertTrue(msg.signals.get("Temperature").muxGroup == 2);
+        // 普通信号
+        assertTrue(msg.signals.get("Timestamp").muxGroup == -1);
+        assertFalse(msg.signals.get("Timestamp").isMultiplexor);
+    }
+
+    @Test
+    public void muxDecodingSelectsGroup() {
+        DbcParser.DbcFile file = DbcParser.parse(MUX_DBC);
+        DbcParser.DbcMessage msg = file.find(100);
+
+        // MuxSelect=1 → 显示 m1 组（Voltage+Current），隐藏 m2 组（Temperature）
+        byte[] data = new byte[8];
+        data[0] = 1;
+        data[1] = (byte) 0xF4; // Voltage raw=0x01F4=500 → 50.0V（低字节在前）
+        data[2] = 0x01;
+        data[3] = 0x10;        // Current raw=0x1010=4112 → 41.12A
+        data[4] = 0x10;
+        data[5] = 0x21;        // Timestamp raw=0x4321=17185
+        data[6] = 0x43;
+        String text = DbcParser.decodeMessage(msg, data, 8, 10);
+        assertTrue(text.contains("MuxSelect = 1"));
+        assertTrue(text.contains("Voltage = 50 V"));
+        assertTrue(text.contains("Current = 41.120 A"));
+        assertFalse(text.contains("Temperature"));
+
+        // MuxSelect=2 → 显示 m2 组（Temperature），隐藏 m1 组
+        byte[] data2 = new byte[8];
+        data2[0] = 2;
+        data2[1] = (byte) 0xE2; // raw=0x02E2=738 → 738*0.1-40=33.8
+        data2[2] = 0x02;
+        text = DbcParser.decodeMessage(msg, data2, 8, 10);
+        assertTrue(text.contains("MuxSelect = 2"));
+        assertFalse(text.contains("Voltage"));
+        assertFalse(text.contains("Current"));
+        assertTrue(text.contains("Temperature = 33.800 degC"));
+    }
+
+    @Test
+    public void muxUnknownGroupShowsOnlyCommonSignals() {
+        DbcParser.DbcFile file = DbcParser.parse(MUX_DBC);
+        DbcParser.DbcMessage msg = file.find(100);
+        // MuxSelect=9 → 无对应分组，仅显示指示器 + 普通信号
+        byte[] data = new byte[8];
+        data[0] = 9;
+        String text = DbcParser.decodeMessage(msg, data, 8, 10);
+        assertTrue(text.contains("MuxSelect = 9"));
+        assertFalse(text.contains("Voltage"));
+        assertFalse(text.contains("Temperature"));
+        assertTrue(text.contains("Timestamp = 0 s"));
+    }
+
+    // ---------------- VAL_ 值表 ----------------
+
+    private static final String VAL_DBC =
+            "BO_ 200 StateMsg: 8 ECU1\n"
+            + " SG_ State : 0|8@1+ (1,0) [0|3] \"\"  ECU2\n"
+            + " SG_ Level : 8|8@1- (1,0) [-2|2] \"\"  ECU2\n"
+            + "\n"
+            + "VAL_ 200 State 0 \"停止\" 1 \"运行\" 2 \"故障\" ;\n"
+            + "VAL_ 200 Level -1 \"低\" 1 \"高\" ;\n"
+            + "VAL_ 999 Unknown 0 \"不存在\" ;\n";
+
+    @Test
+    public void parseValueTable() {
+        DbcParser.DbcFile file = DbcParser.parse(VAL_DBC);
+        DbcParser.DbcMessage msg = file.find(200);
+        DbcParser.DbcSignal state = msg.signals.get("State");
+        assertEquals(3, state.valueTable.size());
+        assertEquals("停止", state.valueTable.get(0L));
+        assertEquals("运行", state.valueTable.get(1L));
+        assertEquals("故障", state.valueTable.get(2L));
+        // 负值
+        DbcParser.DbcSignal level = msg.signals.get("Level");
+        assertEquals("低", level.valueTable.get(-1L));
+        assertEquals("高", level.valueTable.get(1L));
+    }
+
+    @Test
+    public void valueTableInDecodedText() {
+        DbcParser.DbcFile file = DbcParser.parse(VAL_DBC);
+        DbcParser.DbcMessage msg = file.find(200);
+        byte[] data = new byte[8];
+        data[0] = 2;
+        data[1] = (byte) 0xFF; // Level raw=-1
+        String text = DbcParser.decodeMessage(msg, data, 8, 10);
+        assertTrue(text.contains("State = 2 (故障)"));
+        assertTrue(text.contains("Level = -1 (低)"));
+        // 值表未覆盖的值不加文字
+        byte[] data2 = new byte[8];
+        data2[0] = 3;
+        text = DbcParser.decodeMessage(msg, data2, 8, 10);
+        assertTrue(text.contains("State = 3"));
+        assertFalse(text.contains("(3)"));
+    }
+
+    @Test
+    public void valueTableForUnknownSignalIgnored() {
+        // VAL_ 指向不存在的报文/信号时不报错
+        DbcParser.DbcFile file = DbcParser.parse(VAL_DBC);
+        assertNull(file.find(999));
+        assertEquals(0, file.find(200).signals.get("State").valueTable.size() - 3);
+    }
+
+    @Test
+    public void signalOrderPreserved() {
+        // LinkedHashMap 保持文件中的定义顺序
+        DbcParser.DbcFile file = DbcParser.parse(MUX_DBC);
+        String[] names = file.find(100).signals.keySet().toArray(new String[0]);
+        assertEquals("MuxSelect", names[0]);
+        assertEquals("Timestamp", names[names.length - 1]);
     }
 }

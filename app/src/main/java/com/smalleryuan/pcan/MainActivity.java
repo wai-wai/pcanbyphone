@@ -1581,10 +1581,30 @@ public class MainActivity extends AppCompatActivity {
         // 写入非合并模式环形缓冲
         liveBuffer.add(entity);
 
-        // J1939 BAM 多包重组：完成的合成消息仅入展示缓冲，不写数据库
+        // J1939 TP 多包重组（BAM + RTS/CTS 点对点）：完成的合成消息仅入展示缓冲，不写数据库
         if (showJ1939 && fExt && safeData.length > 0) {
+            // Address Claimed（PGN 0xEE00，PF=0xEE）：自动记录 SA → NAME 地址表
+            if (((fId >>> 16) & 0xFF) == 0xEE && fDlc >= 8) {
+                com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimedInfo claim =
+                        com.smalleryuan.pcan.j1939.J1939Decoder.decodeAddressClaimed(safeData, fDlc);
+                if (claim != null) {
+                    com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable.getInstance()
+                            .put(com.smalleryuan.pcan.j1939.J1939Decoder.decode(fId).sa,
+                                    claim.name, nowMs);
+                }
+            }
             com.smalleryuan.pcan.j1939.J1939Decoder.Completed tpDone =
                     tpAssembler.feed(fId, safeData, fDlc, nowMs);
+            // RTS 会话自动应答（CTS/EOM）：切到单调度线程串行写出
+            java.util.List<CANFrame> tpResp = tpAssembler.drainResponses();
+            if (!tpResp.isEmpty()) {
+                final List<CANFrame> frames = tpResp;
+                TimerManager.getInstance().executeOnScheduler(() -> {
+                    IPCANDevice dev = PCANDeviceHolder.getInstance().getDevice();
+                    if (dev == null || !dev.isOpened()) return;
+                    for (CANFrame f : frames) dev.write(f);
+                });
+            }
             if (tpDone != null) {
                 LogRecordEntity tpEntity = new LogRecordEntity();
                 tpEntity.tempId = tempIdGenerator.incrementAndGet();
