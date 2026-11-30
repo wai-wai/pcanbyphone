@@ -19,7 +19,7 @@ Android CAN 总线监控工具，通过 USB OTG 连接 PEAK PCAN 兼容 USB-CAN 
 
 ## 硬件与协议
 
-- USB-CAN 适配器需兼容 **PEAK PCAN-USB 协议**（Linux 驱动 `peak-linux-driver` 同款协议，参见 [peak-linux-driver-9.1.0](peak-linux-driver-9.1.0/)）
+- USB-CAN 适配器需兼容 **PEAK PCAN-USB 协议**（Linux 驱动 `peak-linux-driver` 同款协议，协议要点见 [docs/PCAN-USB_Protocol_Spec.md](docs/PCAN-USB_Protocol_Spec.md)）
 - 解码严格按官方 classic 协议实现（`pcan_usb.c` / `pcan_usb_decode_msgs` 同源）：
   - 包结构 `[0x02][Count][Count 条记录]`，**Count 为权威记录数，包尾剩余字节一律忽略**
   - StatusLen 位定义：b7=带TS（状态记录）b6=内部 b5=扩展 b4=RTR b3-0=DLC
@@ -31,6 +31,7 @@ Android CAN 总线监控工具，通过 USB OTG 连接 PEAK PCAN 兼容 USB-CAN 
   - 帧后可能附带 12 字节残留段（`08 09 00 00...`，会被误读为 STD ID=0），此类特征帧一律拦截
   - 真机双向帧级对账：RX 9262 = 上位机发送 9262、TX 2507 = 上位机接收 2507，每 ID 周期 101ms，幽灵帧 0、丢帧 0
   - 时间戳为 USB 打包时刻而非总线接收时刻，帧间隔显示采用全程平均周期
+- 独立验证工具：[docs/tools/](docs/tools/) 提供 PCAN-USB 流的 Java/Python 解析器与 USBPcap 读取器（PcanUsbClassicParser 等），可用于抓包对账与协议回归测试
 
 ## 项目结构
 

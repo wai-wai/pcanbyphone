@@ -2,7 +2,12 @@ package com.smalleryuan.pcan;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
@@ -16,11 +21,18 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.smalleryuan.pcan.database.PCANDatabase;
 import com.smalleryuan.pcan.entity.FrameConfigEntity;
+import com.smalleryuan.pcan.entity.LogRecordEntity;
+import com.smalleryuan.pcan.j1939.J1939Decoder;
+import com.smalleryuan.pcan.j1939.J1939Encoder;
 import com.smalleryuan.pcan.repository.FrameConfigRepository;
+import com.smalleryuan.pcan.repository.LogRecordRepository;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 public class SendActivity extends AppCompatActivity implements TimerManager.SendListener {
 
@@ -44,6 +56,16 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final int[] sendCounts = new int[8];
 
+    // ---------------- J1939 发送面板 ----------------
+    private EditText etJ1939Pgn, etJ1939Priority, etJ1939Sa, etJ1939Da, etJ1939Data, etJ1939Interval;
+    private TextView tvJ1939PgnName, tvJ1939Status, tvJ1939Preview;
+    private CheckBox cbJ1939Auto;
+    private final ScheduledExecutorService j1939Scheduler = Executors.newSingleThreadScheduledExecutor();
+    private ScheduledFuture<?> j1939Task;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private int j1939SendCount;
+    private LogRecordRepository logRecordRepository;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -55,6 +77,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         cbSelectAll = findViewById(R.id.cb_select_all);
         initViews();
         initSelectAllListener();
+        initJ1939Panel();
 
         executor.execute(this::loadConfigs);
 
@@ -310,7 +333,227 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
     @Override
     protected void onDestroy() {
         executor.shutdownNow();
+        j1939Task = null;
+        j1939Scheduler.shutdownNow();
         super.onDestroy();
+    }
+
+    // ---------------- J1939 发送面板 ----------------
+
+    private void initJ1939Panel() {
+        logRecordRepository = new LogRecordRepository(PCANDatabase.getInstance(this).logRecordDao());
+
+        etJ1939Pgn = findViewById(R.id.j1939_pgn);
+        etJ1939Priority = findViewById(R.id.j1939_priority);
+        etJ1939Sa = findViewById(R.id.j1939_sa);
+        etJ1939Da = findViewById(R.id.j1939_da);
+        etJ1939Data = findViewById(R.id.j1939_data);
+        etJ1939Interval = findViewById(R.id.j1939_interval);
+        tvJ1939PgnName = findViewById(R.id.j1939_pgn_name);
+        tvJ1939Status = findViewById(R.id.j1939_status);
+        tvJ1939Preview = findViewById(R.id.j1939_preview);
+        cbJ1939Auto = findViewById(R.id.j1939_auto);
+        ImageButton btnSend = findViewById(R.id.j1939_send);
+
+        SharedPreferences sp = getSharedPreferences("j1939_send", MODE_PRIVATE);
+        etJ1939Pgn.setText(sp.getString("pgn", "FECA"));
+        etJ1939Priority.setText(sp.getString("priority", "6"));
+        etJ1939Sa.setText(sp.getString("sa", "F0"));
+        etJ1939Da.setText(sp.getString("da", "FF"));
+        etJ1939Data.setText(sp.getString("data", "00 FF 00 00 00 00 00 00"));
+        etJ1939Interval.setText(String.valueOf(sp.getInt("interval", 1000)));
+
+        TextWatcher watcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                updateJ1939Preview();
+            }
+        };
+        etJ1939Pgn.addTextChangedListener(watcher);
+        etJ1939Data.addTextChangedListener(watcher);
+        updateJ1939Preview();
+
+        btnSend.setOnClickListener(v -> sendJ1939Payload(true));
+        cbJ1939Auto.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            saveJ1939Prefs();
+            if (isChecked) {
+                startJ1939Timer();
+            } else {
+                stopJ1939Timer();
+                tvJ1939Status.setText(j1939SendCount > 0 ? "已停止 (" + j1939SendCount + ")" : "");
+                tvJ1939Status.setTextColor(getColor(R.color.gray));
+            }
+        });
+
+        if (sp.getBoolean("auto", false)) {
+            cbJ1939Auto.setChecked(true);
+        }
+    }
+
+    private void updateJ1939Preview() {
+        String name = "";
+        String preview = "";
+        try {
+            int pgn = Integer.parseInt(etJ1939Pgn.getText().toString().trim(), 16);
+            name = J1939Decoder.pgnName(pgn);
+            int p = parseHexOr(etJ1939Priority.getText().toString(), 6);
+            int sa = parseHexOr(etJ1939Sa.getText().toString(), 0xF0);
+            int da = parseHexOr(etJ1939Da.getText().toString(), 0xFF);
+            int canId = J1939Encoder.buildCanId(p, pgn, da, sa);
+            preview = String.format("ID=0x%08X", canId);
+            byte[] payload = FrameConfig.parseDataString(etJ1939Data.getText().toString());
+            if (payload.length > 8) {
+                preview += " (BAM " + ((payload.length + 6) / 7 + 1) + "帧)";
+            } else if (name.isEmpty()) {
+                name = String.format("PGN=%X", pgn);
+            }
+        } catch (Exception ignored) {
+        }
+        tvJ1939PgnName.setText(name);
+        tvJ1939Preview.setText(preview);
+    }
+
+    private static int parseHexOr(String s, int def) {
+        try {
+            return Integer.parseInt(s.trim(), 16);
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private void sendJ1939Payload(boolean manual) {
+        int pgn, p, sa, da;
+        byte[] payload;
+        try {
+            pgn = Integer.parseInt(etJ1939Pgn.getText().toString().trim(), 16);
+            p = parseHexOr(etJ1939Priority.getText().toString(), 6) & 0x7;
+            sa = parseHexOr(etJ1939Sa.getText().toString(), 0xF0);
+            da = parseHexOr(etJ1939Da.getText().toString(), 0xFF);
+            payload = FrameConfig.parseDataString(etJ1939Data.getText().toString());
+        } catch (Exception e) {
+            Toast.makeText(this, "J1939 参数无效", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (pgn <= 0 || pgn > 0x1FFFF) {
+            Toast.makeText(this, "PGN 无效", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (payload.length == 0 || payload.length > J1939Encoder.BAM_MAX_PAYLOAD) {
+            Toast.makeText(this, "数据长度无效（1~1785 字节）", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final int fPgn = pgn, fP = p, fSa = sa, fDa = da;
+        final byte[] fPayload = payload;
+        j1939Scheduler.execute(() -> {
+            IPCANDevice device = PCANDeviceHolder.getInstance().getDevice();
+            boolean ok = device != null && device.isOpened();
+            List<CANFrame> frames = J1939Encoder.buildFrames(fP, fPgn, fDa, fSa, fPayload);
+            if (ok) {
+                for (int i = 0; i < frames.size(); i++) {
+                    device.write(frames.get(i));
+                    if (i < frames.size() - 1) {
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException ie) {
+                            return;
+                        }
+                    }
+                }
+            }
+            logJ1939Tx(frames.isEmpty() ? 0 : frames.get(frames.size() - 1).id, fPayload);
+            j1939SendCount++;
+            final String msg;
+            final int color;
+            if (!ok) {
+                msg = "设备未打开";
+                color = getColor(R.color.red);
+            } else if (frames.size() > 1) {
+                msg = "已发送 (" + j1939SendCount + ") BAM" + frames.size() + "帧";
+                color = getColor(R.color.green);
+            } else {
+                msg = "已发送 (" + j1939SendCount + ")";
+                color = getColor(R.color.green);
+            }
+            uiHandler.post(() -> {
+                if (cbJ1939Auto == null) return;
+                tvJ1939Status.setText(msg);
+                tvJ1939Status.setTextColor(color);
+                if (manual && !cbJ1939Auto.isChecked()) {
+                    tvJ1939Status.postDelayed(() -> {
+                        if (tvJ1939Status != null && !cbJ1939Auto.isChecked()) {
+                            tvJ1939Status.setText("");
+                        }
+                    }, 1500);
+                }
+            });
+        });
+    }
+
+    private void logJ1939Tx(int canId, byte[] payload) {
+        if (logRecordRepository == null) return;
+        LogRecordEntity entity = new LogRecordEntity();
+        entity.frameId = canId;
+        entity.isExtended = true;
+        entity.isRtr = false;
+        entity.dlc = Math.min(payload.length, 8);
+        entity.data = payload;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < payload.length; i++) {
+            if (i > 0) sb.append(' ');
+            sb.append(String.format("%02X", payload[i] & 0xFF));
+        }
+        entity.dataStr = sb.toString();
+        entity.timestamp = System.currentTimeMillis();
+        entity.type = "TX";
+        entity.count = 1;
+        entity.interval = 0;
+        entity.isStale = false;
+        entity.createdAt = System.currentTimeMillis();
+        logRecordRepository.insert(entity);
+    }
+
+    private void startJ1939Timer() {
+        stopJ1939Timer();
+        int interval = 1000;
+        try {
+            interval = Integer.parseInt(etJ1939Interval.getText().toString().trim());
+        } catch (Exception ignored) {
+        }
+        final int itv = Math.max(interval, 50);
+        j1939Task = j1939Scheduler.scheduleAtFixedRate(() -> sendJ1939Payload(false), 0, itv, TimeUnit.MILLISECONDS);
+        tvJ1939Status.setText("发送中");
+        tvJ1939Status.setTextColor(getColor(R.color.green));
+    }
+
+    private void stopJ1939Timer() {
+        ScheduledFuture<?> task = j1939Task;
+        if (task != null) {
+            task.cancel(false);
+            j1939Task = null;
+        }
+    }
+
+    private void saveJ1939Prefs() {
+        SharedPreferences sp = getSharedPreferences("j1939_send", MODE_PRIVATE);
+        sp.edit()
+                .putString("pgn", etJ1939Pgn.getText().toString().trim())
+                .putString("priority", etJ1939Priority.getText().toString().trim())
+                .putString("sa", etJ1939Sa.getText().toString().trim())
+                .putString("da", etJ1939Da.getText().toString().trim())
+                .putString("data", etJ1939Data.getText().toString().trim())
+                .putInt("interval", parseOr(etJ1939Interval.getText().toString(), 1000))
+                .putBoolean("auto", cbJ1939Auto.isChecked())
+                .apply();
+    }
+
+    private static int parseOr(String s, int def) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Exception e) {
+            return def;
+        }
     }
 
     public static void start(Activity from) {
