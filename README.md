@@ -1,6 +1,6 @@
 # PCAN-USB Monitor
 
-Android CAN 总线监控工具，通过 USB OTG 连接 PEAK PCAN 兼容 USB-CAN 适配器（实测适配 XCAN-USB 等兼容固件），实现 CAN 报文的实时收发、过滤、日志记录与导出。
+Android CAN 总线监控工具，通过 USB OTG 连接 PEAK PCAN 兼容 USB-CAN 适配器（实测适配 XCAN-USB 等兼容固件），实现 CAN 报文的实时收发、过滤、协议解析、日志记录与导出。
 
 ## 功能特性
 
@@ -9,21 +9,27 @@ Android CAN 总线监控工具，通过 USB OTG 连接 PEAK PCAN 兼容 USB-CAN 
   - 合并模式：按 ID 聚合，显示最新数据、次数与平均周期，界面与数据库解耦（内存聚合 + 200ms 节流刷新）
   - 非合并模式：固定 500 条环形缓冲逐帧滚动（O(1) 操作 + DiffUtil 局部刷新）
 - **帧发送**：8 通道发送页，支持单次发送与定时发送（可全选批量定时）
-- **ID 过滤**：输入 ID 列表（逗号分隔）实时过滤显示
+- **ID 过滤**：精确（`123`）、范围（`100-1FF`，含端点）、掩码（`300:7F0`，即 `(id & 7F0) == 300`）三种语法，逗号组合；规则不可变快照，接收热路径无锁
+- **字节实时曲线**：位图弹窗中点击任一字节（或 B0~B7 选择钮）查看该字节的实时曲线，环形缓冲 300 点、纵轴自动缩放、30fps 节流，纯自绘无第三方依赖
+- **J1939 解析**（可选开关）：29 位 ID 参数组解析（P/PF/PS/SA/PGN）、常用 PGN/SA 名称、DM1/DM2 故障码（SPN/FMI/OC）、BAM 多包重组（3 秒超时）
+- **DBC 文件加载**：SAF 选择 `.dbc` 文件，位图弹窗实时显示信号名=物理值+单位；支持大小端/有符号/factor+offset；URI 持久化，重启自动恢复
 - **日志记录**：Room 数据库持久化，仅保留最近 1 小时（每 5 分钟自动清理），支持分页预览与 CSV 导出
 - **波特率**：5K ~ 1M 全档位
 - **深色工程主题**：固定 Material3 深色，长时间盯数据不刺眼
 
 ## 硬件与协议
 
-- USB-CAN 适配器需兼容 **PEAK PCAN-USB 协议**（Linux 驱动 `peak-linux-driver` 同款协议）
-- PEAK USB 协议要点（本项目解码实现依据，参见 [peak-linux-driver-9.1.0](peak-linux-driver-9.1.0/)）：
-  - 每个 USB 包内第 1 帧时间戳为 2 字节完整基准，同包内后续帧仅 1 字节低 8 位增量（tick = 42.667µs）
-  - INTERNAL 状态帧（SL bit6=1）按 Function 字段区分 payload 长度（func=4 为每秒一次时钟同步）
-- **XCAN 兼容固件已知行为**（已在本项目中针对性处理）：
-  - `count` 字段不可靠（实测存在 4 帧包 count=1），解码按包尾填充区边界进行
-  - burst 组内同 ID 连续帧可能省略 SL+ID+TS（裸数据段），按前帧同 ID 恢复
-  - 帧后可能附带 12 字节残留段（`08 09 00 00...`），ID=0 一律拦截
+- USB-CAN 适配器需兼容 **PEAK PCAN-USB 协议**（Linux 驱动 `peak-linux-driver` 同款协议，参见 [peak-linux-driver-9.1.0](peak-linux-driver-9.1.0/)）
+- 解码严格按官方 classic 协议实现（`pcan_usb.c` / `pcan_usb_decode_msgs` 同源）：
+  - 包结构 `[0x02][Count][Count 条记录]`，**Count 为权威记录数，包尾剩余字节一律忽略**
+  - StatusLen 位定义：b7=带TS（状态记录）b6=内部 b5=扩展 b4=RTR b3-0=DLC
+  - ID 编码：STD `id<<5` / EXT `id<<3`（小端，bit0=SRR 带 1 字节 SR/ECHO 尾、bit1=AT）
+  - 时间戳：包内首条 2B 完整 tick16、后续 1B 低 8 位增量（tick = 42.667µs，数据帧与状态记录共用计数）
+  - 内部记录：SL+Function+Number+[TS]+payload（func1 载荷=dlc 字节、func2=2B、func3=1B、func4=约 1s 一次时钟同步 2B）；未知 Function 判失败终止本包
+- **XCAN 兼容固件实测行为**（三方交叉验证：电脑端 USBPcap+官方解析器、手机端抓包、tick 周期序列）：
+  - Count 之后的区域是固件缓冲残留（旧帧的重复拷贝与垃圾字节），解析它会产生重复帧与幽灵帧——本解码器严格忽略
+  - 帧后可能附带 12 字节残留段（`08 09 00 00...`，会被误读为 STD ID=0），此类特征帧一律拦截
+  - 真机双向帧级对账：RX 9262 = 上位机发送 9262、TX 2507 = 上位机接收 2507，每 ID 周期 101ms，幽灵帧 0、丢帧 0
   - 时间戳为 USB 打包时刻而非总线接收时刻，帧间隔显示采用全程平均周期
 
 ## 项目结构
@@ -33,9 +39,15 @@ app/src/main/java/com/smalleryuan/pcan/
 ├── MainActivity.java        # 主界面（监控/功能页）、报文解码调度、合并模式、日志
 ├── SendActivity.java        # 8 通道发送页
 ├── DeviceSelectorActivity.java  # USB 设备选择
-├── PCANUSB.java             # PEAK PCAN-USB 协议实现（USB 传输 + 帧编解码）
+├── PCANUSB.java             # PEAK PCAN-USB 协议实现（USB 传输 + 严格官方协议解码）
 ├── PCANDeviceHolder.java    # 全局设备单例
 ├── TimerManager.java        # 定时发送调度
+├── DBHelper.java            # 日志数据库门面
+├── filter/CanIdFilter.java  # ID 过滤（精确/范围/掩码）
+├── view/CurveView.java      # 字节实时曲线自绘控件
+├── j1939/                   # J1939 协议解析（PGN/SA/DM1/TP 多包）
+├── dbc/DbcParser.java       # DBC 文件解析（信号/物理值换算）
+├── ui/LogManagerController.java  # 日志管理面板
 ├── adapter/                 # 合并/实时列表 RecyclerView 适配器
 └── data/                    # Room 数据库（LogRecord/FrameConfig/FilterConfig）
 ```
@@ -47,8 +59,8 @@ app/src/main/java/com/smalleryuan/pcan/
 | Android Studio | Ladybug 及以上 |
 | JDK | 21（Temurin 推荐） |
 | AGP | 8.x |
-| compileSdk / targetSdk | 34 |
-| minSdk | 26 |
+| compileSdk / targetSdk | 36 |
+| minSdk | 24 |
 | NDK / CMake | 26.x / 3.22.1（JNI 空壳，可按需关闭） |
 
 ### 编译步骤
@@ -56,10 +68,10 @@ app/src/main/java/com/smalleryuan/pcan/
 ```bash
 # Windows（PowerShell）
 .\gradlew.bat assembleDebug      # 调试包
-.\gradlew.bat assembleRelease    # 发布包（无独立签名时使用 debug 签名，可直接安装）
+.\gradlew.bat assembleRelease    # 发布包（minify+shrinkResources，debug 签名可直接安装）
 ```
 
-产物位于 `app/build/outputs/apk/`。
+产物位于 `app/build/outputs/apk/`。注意：release 混淆配置 keep 了 Room `_Impl`，改动数据库实体后若启动崩溃先检查 proguard 规则。
 
 ### 国内镜像加速
 
@@ -83,11 +95,13 @@ adb tcpip 5555
 adb connect <手机IP>:5555
 ```
 
-vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"允许 USB 安装与模拟点击。
+vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"允许 USB 安装与模拟点击；Android 11+ 的"无线调试"端口随机，需 `adb tcpip` 方式固定为 5555。
 
 ## Release
 
-- [v1.2](release/PCAN-USB-v1.2.apk)：修复帧识别错位幽灵帧（PEAK ts8 时间戳协议）、burst 无头帧恢复、全程平均周期显示、深色工程主题
+- [v1.3.1](release/PCAN-USB-v1.3.1.apk)：修复 USB 数据流解析——严格按官方协议信任 Count、忽略包尾缓冲残留，删除误诊引入的无头帧恢复/白名单等投机逻辑，补齐 SRR/ECHO 尾字节等官方细节；真机帧级对账 0 幽灵 0 丢帧
+- [v1.3](https://gitee.com/smalleryuan/pcan-os/commits/master)：ID 过滤增强（范围/掩码）、选中字节实时曲线、J1939 协议解析、DBC 文件加载
+- [v1.2](https://gitee.com/smalleryuan/pcan-os/tags)：burst 无头帧恢复（v1.3.1 已按官方协议重实现并取代）、全程平均周期显示、深色工程主题
 
 ## License
 
