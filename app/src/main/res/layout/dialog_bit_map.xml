@@ -18,6 +18,17 @@
         android:gravity="center"
         android:paddingBottom="12dp"/>
 
+    <!-- J1939 解析信息（扩展帧且开启J1939时显示） -->
+    <TextView
+        android:id="@+id/tv_j1939"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:textColor="@color/blue"
+        android:gravity="center"
+        android:paddingBottom="8dp"
+        android:visibility="gone"/>
+
     <!-- 中间：位图矩阵表格 -->
     <LinearLayout
         android:layout_width="match_parent"

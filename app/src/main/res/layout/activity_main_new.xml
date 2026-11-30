@@ -98,17 +98,30 @@
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_edit_text"
                 android:paddingHorizontal="6dp"/>
+        </LinearLayout>
+
+        <!-- 第三行：J1939解析开关 + 过滤规则状态 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="6dp">
+            <CheckBox
+                android:id="@+id/cb_j1939"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="J1939解析"
+                android:textSize="11sp"/>
             <TextView
                 android:id="@+id/tv_filter_status"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="end"
-                android:text="全部"
+                android:text="过滤: 全部"
                 android:textSize="11sp"
-                android:textColor="@color/text_primary"
-                android:layout_marginStart="4dp"
-                android:visibility="gone"/>
+                android:textColor="@color/text_primary"/>
         </LinearLayout>
     </LinearLayout>
 

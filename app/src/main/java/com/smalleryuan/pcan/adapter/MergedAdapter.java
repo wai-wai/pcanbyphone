@@ -20,6 +20,7 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
     private List<MergedItem> items = new ArrayList<>();
     private OnItemClickListener clickListener;
     private boolean mergeMode = true;
+    private boolean showJ1939 = false;
 
     public void setMergeMode(boolean mergeMode) {
         this.mergeMode = mergeMode;
@@ -68,7 +69,7 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
             holder.tvInterval.setText(formatInterval(item.interval));
             holder.tvCount.setText(item.count > 1 ? "x" + item.count : "-");
             holder.tvDlc.setText("LEN:" + item.dlc);
-            holder.tvData.setText(item.dataStr != null ? item.dataStr : "");
+            holder.tvData.setText(formatData(item.frameId, item.isExtended, item.dataStr));
 
             // stale 状态变化时更新类型颜色
             int textColor;
@@ -113,7 +114,7 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
         holder.tvId.setText(formatId(item.frameId, item.isExtended));
         holder.tvFrameType.setText(item.isExtended ? "EXT" : "STD");
         holder.tvDlc.setText("LEN:" + item.dlc);
-        holder.tvData.setText(item.dataStr != null ? item.dataStr : "");
+        holder.tvData.setText(formatData(item.frameId, item.isExtended, item.dataStr));
 
         holder.itemView.setOnClickListener(v -> {
             if (clickListener != null) {
@@ -168,6 +169,14 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
         this.clickListener = listener;
     }
 
+    /** J1939 显示模式：扩展帧 ID 列显示 PGN 名称，数据列尾追加 SA */
+    public void setShowJ1939(boolean enabled) {
+        if (showJ1939 != enabled) {
+            showJ1939 = enabled;
+            notifyDataSetChanged();
+        }
+    }
+
     public interface OnItemClickListener {
         void onItemClick(MergedItem item, int position);
     }
@@ -195,7 +204,21 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
     }
 
     private String formatId(int id, boolean isExtended) {
+        if (showJ1939 && isExtended) {
+            return com.smalleryuan.pcan.j1939.J1939Decoder.shortSummary(id);
+        }
         return "0x" + Integer.toHexString(id).toUpperCase();
+    }
+
+    private String formatData(int frameId, boolean isExtended, String dataStr) {
+        String base = dataStr != null ? dataStr : "";
+        if (showJ1939 && isExtended) {
+            com.smalleryuan.pcan.j1939.J1939Decoder.Info info =
+                    com.smalleryuan.pcan.j1939.J1939Decoder.decode(frameId);
+            String saName = com.smalleryuan.pcan.j1939.J1939Decoder.saName(info.sa);
+            base += String.format(" SA:%02X%s", info.sa, saName.isEmpty() ? "" : "(" + saName + ")");
+        }
+        return base;
     }
 
     public static class MergedViewHolder extends RecyclerView.ViewHolder {

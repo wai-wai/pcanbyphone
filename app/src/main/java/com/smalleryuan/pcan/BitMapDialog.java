@@ -24,6 +24,7 @@ public class BitMapDialog extends Dialog {
 
     private TextView tvId;
     private TextView tvData;
+    private TextView tvJ1939;
     private LinearLayout[] rows = new LinearLayout[8];
     private TextView[][] bitCells = new TextView[8][8]; // [bit行][字节列]
 
@@ -48,6 +49,7 @@ public class BitMapDialog extends Dialog {
 
         tvId = findViewById(R.id.tv_dialog_id);
         tvData = findViewById(R.id.tv_dialog_data);
+        tvJ1939 = findViewById(R.id.tv_j1939);
         curveView = findViewById(R.id.curve_view);
         curveSelector = findViewById(R.id.ll_curve_selector);
         curveTitle = findViewById(R.id.tv_curve_title);
@@ -153,6 +155,7 @@ public class BitMapDialog extends Dialog {
         updateIdDisplay();
         updateDataDisplay(item.data, item.dlc);
         updateBitMatrix(item.data, item.dlc);
+        updateJ1939Info(item.data, item.dlc);
     }
 
     /**
@@ -166,6 +169,7 @@ public class BitMapDialog extends Dialog {
         updateIdDisplay();
         updateDataDisplay(entity.data, entity.dlc);
         updateBitMatrix(entity.data, entity.dlc);
+        updateJ1939Info(entity.data, entity.dlc);
     }
 
     /**
@@ -223,11 +227,24 @@ public class BitMapDialog extends Dialog {
     }
 
     /**
+     * 更新J1939解析信息（仅扩展帧显示）
+     */
+    private void updateJ1939Info(byte[] data, int dlc) {
+        if (!currentIsExtended) {
+            tvJ1939.setVisibility(View.GONE);
+            return;
+        }
+        tvJ1939.setVisibility(View.VISIBLE);
+        tvJ1939.setText(com.smalleryuan.pcan.j1939.J1939Decoder.fullSummary(currentId, data, dlc));
+    }
+
+    /**
      * 刷新数据（用于实时更新）
      */
     public void refreshData(byte[] newData, int newDlc) {
         updateDataDisplay(newData, newDlc);
         updateBitMatrix(newData, newDlc);
+        updateJ1939Info(newData, newDlc);
         if (selectedByte >= 0 && newData != null && selectedByte < newDlc) {
             curveView.addValue(newData[selectedByte] & 0xFF);
         }

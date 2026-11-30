@@ -80,6 +80,7 @@ public class MainActivity extends AppCompatActivity {
     private EditText etFilterIds;
     private CheckBox cbMergeFrames;
     private CheckBox cbShowTx;
+    private CheckBox cbJ1939;
 
     private Button sendBtn;
 
@@ -89,6 +90,10 @@ public class MainActivity extends AppCompatActivity {
     private androidx.lifecycle.MutableLiveData<java.util.List<com.smalleryuan.pcan.entity.MergedItem>> mergedLiveData;
     private volatile boolean mergeModeEnabled = false;
     private volatile boolean showTxEnabled = true;
+    private volatile boolean showJ1939 = false;
+    // J1939 BAM 多包重组器（勾选J1939时对RX扩展帧生效）
+    private final com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler tpAssembler =
+            new com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler();
 
     // 非合并模式环形缓冲（线程安全，新数据在尾部）
     private final com.smalleryuan.pcan.util.RingBuffer<LogRecordEntity> liveBuffer =
@@ -516,6 +521,7 @@ public class MainActivity extends AppCompatActivity {
         etFilterIds = findViewById(R.id.et_filter_ids);
         cbMergeFrames = findViewById(R.id.cb_merge_frames);
         cbShowTx = findViewById(R.id.cb_show_tx);
+        cbJ1939 = findViewById(R.id.cb_j1939);
         showTxEnabled = cbShowTx.isChecked();
 
         ArrayAdapter<String> baudAdapter = new ArrayAdapter<>(this,
@@ -656,6 +662,13 @@ public class MainActivity extends AppCompatActivity {
             if (!mergeModeEnabled) {
                 refreshLiveList();
             }
+        });
+
+        cbJ1939.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            showJ1939 = isChecked;
+            liveListAdapter.setShowJ1939(isChecked);
+            mergedAdapter.setShowJ1939(isChecked);
+            tpAssembler.reset();
         });
 
         btnPause.setOnClickListener(v -> togglePause());
@@ -1185,6 +1198,40 @@ public class MainActivity extends AppCompatActivity {
         enqueueInsert(entity);
         // 写入非合并模式环形缓冲
         liveBuffer.add(entity);
+
+        // J1939 BAM 多包重组：完成的合成消息仅入展示缓冲，不写数据库
+        if (showJ1939 && fExt && safeData.length > 0) {
+            com.smalleryuan.pcan.j1939.J1939Decoder.Completed tpDone =
+                    tpAssembler.feed(fId, safeData, fDlc, nowMs);
+            if (tpDone != null) {
+                LogRecordEntity tpEntity = new LogRecordEntity();
+                tpEntity.tempId = tempIdGenerator.incrementAndGet();
+                // 展示用合成ID：P=6, DP/PF/PS 取重组后的 PGN
+                tpEntity.frameId = (6 << 26) | ((tpDone.pgn & 0x10000) << 8)
+                        | ((tpDone.pgn & 0xFF00) << 8) | (tpDone.pgn & 0xFF) << 8 | tpDone.sa;
+                tpEntity.isExtended = true;
+                tpEntity.isRtr = false;
+                tpEntity.dlc = tpDone.data.length;
+                tpEntity.data = tpDone.data;
+                tpEntity.dataStr = tpDone.data.length <= 64
+                        ? bytesToHexString(tpDone.data)
+                        : bytesToHexString(java.util.Arrays.copyOf(tpDone.data, 64)) + "...";
+                tpEntity.timestamp = nowMs;
+                tpEntity.type = "RX";
+                tpEntity.count = 1;
+                tpEntity.interval = 0;
+                tpEntity.isStale = false;
+                tpEntity.isMerged = mergeModeEnabled;
+                tpEntity.createdAt = nowMs;
+                if (mergeModeEnabled) {
+                    final LogRecordEntity f = tpEntity;
+                    uiHandler.post(() -> upsertMergedItem(f.frameId, true, "RX",
+                            1, 0, nowMs, f.dlc, f.data, f.dataStr));
+                } else {
+                    liveBuffer.add(tpEntity);
+                }
+            }
+        }
 
         // 位图弹窗实时刷新（UI操作，必须post到主线程）；弹窗未打开时直接跳过，避免高帧率下消息洪泛
         if (bitmapDialogActive) {

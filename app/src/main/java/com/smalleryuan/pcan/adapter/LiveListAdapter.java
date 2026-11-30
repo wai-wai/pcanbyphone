@@ -20,6 +20,8 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
     private List<LogRecordEntity> items = new ArrayList<>();
     private OnItemClickListener clickListener;
     private Context context;
+    // J1939 显示模式：扩展帧的 ID 列显示 PGN 名称，数据列尾追加 SA
+    private boolean showJ1939 = false;
     // 仅在主线程 onBindViewHolder 中使用，SimpleDateFormat 非线程安全但此处单线程访问
     private final java.text.SimpleDateFormat timeFormat =
             new java.text.SimpleDateFormat("HH:mm:ss:SSS", java.util.Locale.US);
@@ -122,10 +124,10 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
         holder.tvType.setTextColor(context.getColor(textColor));
         holder.tvType.setBackgroundResource(bgResId);
 
-        holder.tvId.setText(formatId(item.frameId, item.isExtended));
+        holder.tvId.setText(formatId(item.frameId, item.isExtended, showJ1939));
         holder.tvFrameType.setText(item.isExtended ? "EXT" : "STD");
         holder.tvDlc.setText("LEN:" + item.dlc);
-        holder.tvData.setText(item.dataStr != null ? item.dataStr : "");
+        holder.tvData.setText(formatData(item.frameId, item.isExtended, item.dataStr));
 
         holder.itemView.setOnClickListener(v -> {
             if (clickListener != null) {
@@ -141,6 +143,13 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
 
     public void setOnItemClickListener(OnItemClickListener listener) {
         this.clickListener = listener;
+    }
+
+    public void setShowJ1939(boolean enabled) {
+        if (showJ1939 != enabled) {
+            showJ1939 = enabled;
+            notifyDataSetChanged();
+        }
     }
 
     public interface OnItemClickListener {
@@ -160,8 +169,23 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
         }
     }
 
-    private String formatId(int id, boolean isExtended) {
+    private String formatId(int id, boolean isExtended, boolean j1939) {
+        if (j1939 && isExtended) {
+            // J1939 模式：ID 列显示 PGN + 名称（原始ID见弹窗）
+            return com.smalleryuan.pcan.j1939.J1939Decoder.shortSummary(id);
+        }
         return "0x" + Integer.toHexString(id).toUpperCase();
+    }
+
+    private String formatData(int frameId, boolean isExtended, String dataStr) {
+        String base = dataStr != null ? dataStr : "";
+        if (showJ1939 && isExtended) {
+            com.smalleryuan.pcan.j1939.J1939Decoder.Info info =
+                    com.smalleryuan.pcan.j1939.J1939Decoder.decode(frameId);
+            String saName = com.smalleryuan.pcan.j1939.J1939Decoder.saName(info.sa);
+            base += String.format(" SA:%02X%s", info.sa, saName.isEmpty() ? "" : "(" + saName + ")");
+        }
+        return base;
     }
 
     public static class LogViewHolder extends RecyclerView.ViewHolder {
