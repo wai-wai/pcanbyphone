@@ -15,10 +15,28 @@ import java.util.Set;
 
 public class DBHelper {
     private final LogRecordRepository logRecordRepository;
+    private final Context appContext;
 
     public DBHelper(Context context) {
+        appContext = context.getApplicationContext();
         PCANDatabase db = PCANDatabase.getInstance(context);
         this.logRecordRepository = new LogRecordRepository(db.logRecordDao());
+    }
+
+    /** 日志总条数（全库） */
+    public long getLogCount() {
+        return logRecordRepository.getCount();
+    }
+
+    /** 日志数据库占用空间（含 -wal/-shm），字节 */
+    public long getDatabaseSizeBytes() {
+        long total = 0;
+        String basePath = appContext.getDatabasePath("pcan_db").getPath();
+        for (String suffix : new String[]{"", "-wal", "-shm"}) {
+            File f = new File(basePath + suffix);
+            if (f.exists()) total += f.length();
+        }
+        return total;
     }
 
     public void insertLog(String type, int id, boolean isExtended, int dlc, byte[] data, long timestamp) {

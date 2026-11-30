@@ -17,4 +17,7 @@ public class FilterConfigEntity {
 
     @ColumnInfo(name = "merge_window")
     public int mergeWindow;
+
+    @ColumnInfo(name = "filter_enabled", defaultValue = "1")
+    public boolean filterEnabled = true;
 }

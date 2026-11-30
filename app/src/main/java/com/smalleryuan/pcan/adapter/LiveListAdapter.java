@@ -19,6 +19,7 @@ import java.util.List;
 public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogViewHolder> {
     private List<LogRecordEntity> items = new ArrayList<>();
     private OnItemClickListener clickListener;
+    private OnItemLongClickListener longClickListener;
     private Context context;
     // J1939 显示模式：扩展帧的 ID 列显示 PGN 名称，数据列尾追加 SA
     private boolean showJ1939 = false;
@@ -134,6 +135,8 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
                 clickListener.onItemClick(item, position);
             }
         });
+        holder.itemView.setOnLongClickListener(v ->
+                longClickListener != null && longClickListener.onItemLongClick(item, position));
     }
 
     @Override
@@ -154,6 +157,14 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
 
     public interface OnItemClickListener {
         void onItemClick(LogRecordEntity item, int position);
+    }
+
+    public interface OnItemLongClickListener {
+        boolean onItemLongClick(LogRecordEntity item, int position);
+    }
+
+    public void setOnItemLongClickListener(OnItemLongClickListener listener) {
+        this.longClickListener = listener;
     }
 
     private String formatTime(long timestamp) {

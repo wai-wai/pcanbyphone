@@ -71,11 +71,13 @@ public class BitMapDialog extends Dialog {
      * 创建一行位矩阵（包含bit标签 + 8个单元格），单元格按列点击可选字节看曲线
      */
     private void createBitRow(int bitIndex) {
-        // 左侧：bit标签
+        // 左侧：bit标签（宽度与 XML 表头 Bit 列的 40dp 对齐；之前写死 40px 在高密度屏上放不下换行）
         TextView label = new TextView(getContext());
-        label.setLayoutParams(new LinearLayout.LayoutParams(40, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int labelPx = (int) (40 * getContext().getResources().getDisplayMetrics().density);
+        label.setLayoutParams(new LinearLayout.LayoutParams(labelPx, ViewGroup.LayoutParams.WRAP_CONTENT));
         label.setText("B" + bitIndex);
         label.setTextSize(12);
+        label.setSingleLine(true);
         label.setTextColor(Color.parseColor("#666666"));
         label.setGravity(Gravity.CENTER);
         rows[bitIndex].addView(label);
@@ -84,8 +86,8 @@ public class BitMapDialog extends Dialog {
         for (int byteIndex = 0; byteIndex < 8; byteIndex++) {
             final int col = byteIndex;
             TextView cell = new TextView(getContext());
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, 36, 1);
-            params.setMargins(2, 0, 2, 0);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp2px(28), 1);
+            params.setMargins(dp2px(2), 0, dp2px(2), 0);
             cell.setLayoutParams(params);
             cell.setTextSize(10);
             cell.setTextColor(Color.WHITE);

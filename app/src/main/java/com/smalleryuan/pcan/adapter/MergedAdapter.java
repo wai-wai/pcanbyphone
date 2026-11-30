@@ -121,6 +121,8 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
                 clickListener.onItemClick(item, position);
             }
         });
+        holder.itemView.setOnLongClickListener(v ->
+                longClickListener != null && longClickListener.onItemLongClick(item, position));
     }
 
     @Override
@@ -180,6 +182,16 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
     public interface OnItemClickListener {
         void onItemClick(MergedItem item, int position);
     }
+
+    public interface OnItemLongClickListener {
+        boolean onItemLongClick(MergedItem item, int position);
+    }
+
+    public void setOnItemLongClickListener(OnItemLongClickListener listener) {
+        this.longClickListener = listener;
+    }
+
+    private OnItemLongClickListener longClickListener;
 
     private Context context;
     // 仅在主线程 onBindViewHolder 中使用，SimpleDateFormat 非线程安全但此处单线程访问

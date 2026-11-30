@@ -54,4 +54,15 @@ public class FilterConfigRepository {
         config.mergeEnabled = enabled;
         saveConfig(config);
     }
+
+    /** 过滤使能开关：关闭时所有帧直接放行（规则保留） */
+    public boolean isFilterEnabled() {
+        return getConfig().filterEnabled;
+    }
+
+    public void setFilterEnabled(boolean enabled) {
+        FilterConfigEntity config = getConfig();
+        config.filterEnabled = enabled;
+        saveConfig(config);
+    }
 }

@@ -13,10 +13,18 @@ import com.smalleryuan.pcan.entity.FilterConfigEntity;
 import com.smalleryuan.pcan.entity.FrameConfigEntity;
 import com.smalleryuan.pcan.entity.LogRecordEntity;
 
-@Database(entities = {LogRecordEntity.class, FrameConfigEntity.class, FilterConfigEntity.class}, version = 5, exportSchema = false)
+@Database(entities = {LogRecordEntity.class, FrameConfigEntity.class, FilterConfigEntity.class}, version = 6, exportSchema = false)
 public abstract class PCANDatabase extends RoomDatabase {
     private static final String DB_NAME = "pcan_db";
     private static volatile PCANDatabase instance;
+
+    /** v5→v6: filter_config 增加 filter_enabled 列（过滤使能开关） */
+    private static final androidx.room.migration.Migration MIGRATION_5_6 = new androidx.room.migration.Migration(5, 6) {
+        @Override
+        public void migrate(@androidx.annotation.NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE filter_config ADD COLUMN filter_enabled INTEGER NOT NULL DEFAULT 1");
+        }
+    };
 
     public abstract LogRecordDao logRecordDao();
     public abstract FrameConfigDao frameConfigDao();
@@ -30,7 +38,7 @@ public abstract class PCANDatabase extends RoomDatabase {
                             context.getApplicationContext(),
                             PCANDatabase.class,
                             DB_NAME
-                    ).fallbackToDestructiveMigration().build();
+                    ).addMigrations(MIGRATION_5_6).fallbackToDestructiveMigration().build();
                 }
             }
         }

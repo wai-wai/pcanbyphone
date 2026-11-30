@@ -61,8 +61,12 @@ public class LogManagerController {
             } else {
                 logManagerContent.setVisibility(View.VISIBLE);
                 btnLogManager.setText("收起");
+                refreshLogStats();
             }
         });
+
+        // 进入功能页时也刷新一次统计（面板初始隐藏）
+        refreshLogStats();
 
         // 初始化导出日期时间默认值
         EditText etStartDate = activity.findViewById(R.id.et_export_start_date);
@@ -90,6 +94,34 @@ public class LogManagerController {
 
         // 清理全部日志按钮
         activity.findViewById(R.id.btn_clear_all_logs).setOnClickListener(v -> showClearLogsDialog());
+    }
+
+    // ========== 日志统计 ==========
+
+    /** 后台查询日志总条数与数据库占用空间并更新到统计卡片 */
+    public void refreshLogStats() {
+        final android.widget.TextView tvStats = activity.findViewById(R.id.tv_log_stats);
+        if (tvStats == null) return;
+        dbExecutor.execute(() -> {
+            long count = 0;
+            long bytes = 0;
+            try {
+                count = dbHelper.getLogCount();
+                bytes = dbHelper.getDatabaseSizeBytes();
+            } catch (Exception e) {
+                // 查询失败时显示未知
+            }
+            final long fCount = count;
+            final long fBytes = bytes;
+            uiHandler.post(() -> tvStats.setText("日志统计: " + fCount + " 条，占用 " + formatSize(fBytes)));
+        });
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format("%.1f KB", bytes / 1024.0);
+        if (bytes < 1024L * 1024 * 1024) return String.format("%.1f MB", bytes / 1024.0 / 1024.0);
+        return String.format("%.2f GB", bytes / 1024.0 / 1024.0 / 1024.0);
     }
 
     private void showDatePicker(EditText editText) {
@@ -301,7 +333,10 @@ public class LogManagerController {
                 .setPositiveButton("确定", (dialog, which) -> {
                     dbExecutor.execute(() -> {
                         dbHelper.clearAllLogs();
-                        uiHandler.post(() -> Toast.makeText(activity, "日志已清理", Toast.LENGTH_SHORT).show());
+                        uiHandler.post(() -> {
+                            Toast.makeText(activity, "日志已清理", Toast.LENGTH_SHORT).show();
+                            refreshLogStats();
+                        });
                     });
                 })
                 .setNegativeButton("取消", null)
