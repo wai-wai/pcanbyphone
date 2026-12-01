@@ -46,6 +46,10 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize">
         </activity>
+        <activity
+            android:name=".SignalCurveActivity"
+            android:exported="false">
+        </activity>
     </application>
 
 </manifest>

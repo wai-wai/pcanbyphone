@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:fitsSystemWindows="true"
+    android:background="@color/bg_page">
+
+    <!-- 标题 + 操作行 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/tv_curve_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_primary"
+            android:singleLine="true"
+            android:ellipsize="end"/>
+
+        <Button
+            android:id="@+id/btn_curve_pause"
+            android:layout_width="wrap_content"
+            android:minWidth="56dp"
+            android:layout_height="32dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="暂停"
+            android:textSize="12sp"
+            android:textColor="#ffffff"
+            android:background="@drawable/bg_btn_blue_selector"/>
+
+        <Button
+            android:id="@+id/btn_curve_clear"
+            android:layout_width="wrap_content"
+            android:minWidth="56dp"
+            android:layout_height="32dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="10dp"
+            android:layout_marginStart="6dp"
+            android:text="清空"
+            android:textSize="12sp"
+            android:textColor="#ffffff"
+            android:background="@drawable/bg_btn_green_selector"/>
+    </LinearLayout>
+
+    <!-- 信号勾选 chips -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/ll_signal_chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"/>
+    </HorizontalScrollView>
+
+    <!-- 曲线区 -->
+    <com.smalleryuan.pcan.ui.SignalCurveView
+        android:id="@+id/signal_curve_view"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"/>
+</LinearLayout>

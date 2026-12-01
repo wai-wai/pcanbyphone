@@ -34,10 +34,12 @@ public final class DbcParser {
         public final Map<Long, String> valueTable = new LinkedHashMap<>();
         /** CM_ SG_ 信号注释（无则空串） */
         public String comment = "";
+        /** DBC [min|max] 物理量程（未定义时 min>=max，调用方需自行判断有效性） */
+        public double min = 0, max = -1;
 
-        DbcSignal(String name, int startBit, int length, boolean littleEndian,
-                  boolean signed, double factor, double offset, String unit,
-                  boolean isMultiplexor, int muxGroup) {
+        public DbcSignal(String name, int startBit, int length, boolean littleEndian,
+                         boolean signed, double factor, double offset, String unit,
+                         boolean isMultiplexor, int muxGroup) {
             this.name = name;
             this.startBit = startBit;
             this.length = length;
@@ -299,6 +301,19 @@ public final class DbcParser {
                 offset = Double.parseDouble(fo[1].trim());
             }
 
+            // [min|max] 物理量程（可选）
+            double sMin = 0, sMax = -1;
+            int brOpen = def.indexOf('[');
+            int brClose = def.indexOf(']');
+            if (brOpen >= 0 && brClose > brOpen) {
+                try {
+                    String[] mm = def.substring(brOpen + 1, brClose).split("\\|");
+                    sMin = Double.parseDouble(mm[0].trim());
+                    sMax = Double.parseDouble(mm[1].trim());
+                } catch (Exception ignored) {
+                }
+            }
+
             // "unit"
             String unit = "";
             int q1 = def.indexOf('"');
@@ -307,8 +322,11 @@ public final class DbcParser {
                 if (q2 > q1) unit = def.substring(q1 + 1, q2);
             }
 
-            msg.signals.put(name, new DbcSignal(name, startBit, len, littleEndian,
-                    signed, factor, offset, unit, isMultiplexor, muxGroup));
+            DbcSignal sig = new DbcSignal(name, startBit, len, littleEndian,
+                    signed, factor, offset, unit, isMultiplexor, muxGroup);
+            sig.min = sMin;
+            sig.max = sMax;
+            msg.signals.put(name, sig);
         } catch (Exception e) {
             // 跳过无法解析的信号
         }

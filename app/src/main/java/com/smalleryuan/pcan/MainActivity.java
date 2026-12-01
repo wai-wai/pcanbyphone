@@ -1481,17 +1481,32 @@ public class MainActivity extends AppCompatActivity {
                 .setItems(new String[]{
                         "添加到过滤（选中）",
                         "只看这个 ID",
-                        "复制 ID"
+                        "复制 ID",
+                        "信号曲线"
                 }, (dialog, which) -> {
                     if (which == 0) {
                         addFilterExactId(frameId, false);
                     } else if (which == 1) {
                         addFilterExactId(frameId, true);
-                    } else {
+                    } else if (which == 2) {
                         android.content.ClipboardManager cm = (android.content.ClipboardManager)
                                 getSystemService(Context.CLIPBOARD_SERVICE);
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("CAN ID", hex));
                         Toast.makeText(this, "已复制 " + hex, Toast.LENGTH_SHORT).show();
+                    } else {
+                        // 信号曲线：需该 ID 已加载 DBC 信号定义
+                        com.smalleryuan.pcan.dbc.DbcParser.DbcFile dbcFile =
+                                com.smalleryuan.pcan.dbc.DbcHolder.get();
+                        com.smalleryuan.pcan.dbc.DbcParser.DbcMessage msg =
+                                dbcFile != null ? dbcFile.find(frameId) : null;
+                        if (msg == null || msg.signals.isEmpty()) {
+                            Toast.makeText(this, "该 ID 无 DBC 信号定义，请先加载 DBC", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        android.content.Intent it = new android.content.Intent(this,
+                                SignalCurveActivity.class);
+                        it.putExtra("frameId", frameId);
+                        startActivity(it);
                     }
                 })
                 .show();
@@ -1861,6 +1876,9 @@ public class MainActivity extends AppCompatActivity {
 
         // 全帧入库：被过滤的帧也写数据库（导出/历史可查完整数据），只是不进实时显示
         enqueueInsert(entity);
+
+        // 信号曲线采样（订阅了该 ID 时提取 DBC 物理值，独立于过滤）
+        com.smalleryuan.pcan.curve.CurveDataHub.getInstance().onFrame(fId, safeData, fDlc, nowMs);
 
         // 显示层过滤：实时列表/合并模式/J1939重组/位图弹窗只处理通过过滤的帧
         if (!passesFilter) return;

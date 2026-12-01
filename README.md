@@ -101,11 +101,12 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 
 ## 后续规划
 
-- **信号曲线绘制**（方案已出，见 [docs/SIGNAL_CURVE_RESEARCH.md](docs/SIGNAL_CURVE_RESEARCH.md)，待确认后实施 v1.4.7）：自绘 Canvas 曲线 View（零第三方依赖），RX 链路 CurveDataHub 单点挂钩 + 每信号 3000 点环形缓冲 + 像素列 min/max 聚合绘制；长按报文「信号曲线」入口，≤4 信号勾选、DBC min/max 归一化 Y 轴、暂停/回看/双指缩放
+- ~~信号曲线绘制~~（v1.4.7 已实现，方案见 [docs/SIGNAL_CURVE_RESEARCH.md](docs/SIGNAL_CURVE_RESEARCH.md)）：自绘 Canvas 曲线 View（零第三方依赖），RX 链路 CurveDataHub 单点挂钩 + 每信号 3000 点环形缓冲 + 像素列 min/max 聚合绘制；长按报文「信号曲线」入口，≤4 信号勾选、DBC min/max 归一化 Y 轴、暂停/回看/双指缩放
 - ~~j1939.dbc 导入实测~~（已完成，2026-12）：1.9MB 真实 J1939 全量 DBC（547 报文定义）解析验证通过——544 报文/3809 信号/1858 VAL_ 值表/3618 信号注释/453 报文注释/11 MUX 报文全部正确解析，桌面 JVM 耗时 127ms；dlc=0 Vector 伪报文正确跳过，SG_MUL_VAL_/BA_ 安全忽略；模拟器实测 UI 导入与 EEC1 端到端信号解码（注释+物理值+值表文字）均正常，无需代码修改
 
 ## Release
 
+- [v1.4.7](release/PCAN-USB-v1.4.7.apk)：信号曲线绘制（示波器视图）——监控页长按报文新增「信号曲线」入口（需 DBC 定义），单报文多信号（≤4 条）实时曲线：自绘 Canvas 曲线 View（零第三方依赖），每信号按 DBC 量程归一化 Y 轴（无量程时用窗口动态范围），图例实时物理值；RX 链路 CurveDataHub 单点挂钩 + 每信号 3000 点环形缓冲 + 像素列 min/max 聚合绘制（防高频振荡削峰）；单指回看/双指缩放/双击恢复实时/暂停冻结；DBC 解析新增 [min|max] 物理量程字段；全部以 105 项单元测试验证；模拟器实测正弦注入曲线形态与实时值更新
 - [v1.4.6](release/PCAN-USB-v1.4.6.apk)：DM2 历史故障码监控 + DM3 清码——故障监控面板扩展 DM2 历史故障区块（PGN 0xFECB 独立存储，按来源 SA 隔离、空 DM2 清除该来源历史），支持 19 位宽范围 SPN 解码展示；新增「清除历史故障（DM3 广播）」按钮（PGN 0xFECC，8×0xFF 占位帧，可广播或点对点）；Dm1Monitor 泛化支持 DM1/DM2 双 PGN 监控；全部以 96 项单元测试验证
 - [v1.4.5](release/PCAN-USB-v1.4.5.apk)：DM1 故障码实时监控——功能页新增「DM1 故障监控」面板（活跃故障总数 + 多行明细：SPN/FMI 中文描述、出现次数 OC、来源 SA、首发时间），按来源 SA 隔离管理活跃故障，空 DM1（总数 0）自动清除该来源全部故障；DM1/DM2 DTC 结构化解码（decodeDtcListStructured）与 35 项常见 SPN、22 项 FMI 中文描述字典；全部以 93 项单元测试验证
 - [v1.4.4](release/PCAN-USB-v1.4.4.apk)：DBC 兼容增强——CM_ 消息/信号注释（多行+转义安全）、VAL_TABLE_ 命名值表、dlc=0 占位报文跳过，位图弹窗显示消息注释；J1939-81 简化地址管理——本机身份（SA/NAME 可编辑持久化）、Request 全网广播请求与随机延时应答、地址冲突 NAME 无符号比较自动让位换段重声明（128~247），功能页网络管理面板（在线设备列表）；TP 发送侧完整 CTS 流控——RTS→等待CTS→分段 DT→EOM 状态机、CTS 超时重发、EOM 无应答标记、Abort 失败，发送页状态实时显示；全部以 84 项单元测试验证
