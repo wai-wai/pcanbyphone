@@ -40,3 +40,9 @@ pcan_diag_*.log
 PCAN-Driver-Linux_UserMan_eng.pdf
 pcan-kernel-version.sh.tar.gz
 peak-linux-driver-9.3.3.tar.gz
+
+# 抓包工具安装包（本地保留，不入库）
+/tools/
+# USB 抓包产物
+*.pcap
+*.pcapng
