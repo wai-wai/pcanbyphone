@@ -99,13 +99,13 @@ adb connect <手机IP>:5555
 
 vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"允许 USB 安装与模拟点击；Android 11+ 的"无线调试"端口随机，需 `adb tcpip` 方式固定为 5555。
 
-## 后续规划
+## 后续规划（版本序列）
 
-- **曲线页文字显示修复**（v1.4.8，已确认截图）：① 暂停/清空按钮文字截断（MaterialButton 小尺寸只显示"暂"/"清"，需加宽或降 letterSpacing）；② 图例行与 100% Y 轴标注重叠、图例文字超宽被屏幕裁剪（需加 ellipsize 或图例区加高）；③ 时间轴两端刻度文字被边缘裁剪（drawTimeAxis 首末格 center 对齐出界，改为首格左对齐/末格右对齐）；④ 信号勾选 chips 超长信号名截断（可选优化 ellipsize）
-- **标准日志格式 + 回放**（调研后实施）：导出 .trc/GVRET CSV，导入回放驱动全链路（曲线/DBC 解码），补齐与 PC 工具互通
-- **曲线历史回看**：全量后台记录，曲线页可追溯打开前的数据
-- **差异分析/信号统计**：帧 ID/字节位变化热力图（参考 SavvyCAN 特色）
-- **MainActivity 渐进拆分**（技术债）：拆 MonitorRxController / FilterPanelController / FunctionPanelController
+- **v1.4.8 曲线页文字显示修复**：① 暂停/清空按钮文字截断（MaterialButton 小尺寸只显示"暂"/"清"）；② 图例行序颠倒、与 Y 轴标注重叠、超宽被屏幕裁剪（重构图例布局 + ellipsize）；③ 时间轴首末刻度被边缘裁剪（首格左对齐/末格右对齐）；④ 信号 chips 超长名 ellipsize
+- **v1.4.9 标准日志格式 + 回放**：导出 PCAN .trc / GVRET CSV；导入回放驱动 RX 全链路（监控列表/曲线/DBC 解码），补齐与 PC 工具互通
+- **v1.5.0 分析工具**：曲线历史回看（全量后台记录，打开页面前数据可追溯）+ 差异分析（帧/字节位变化热力图，参考 SavvyCAN）
+- **技术债（随版本渐进）**：MainActivity（1990 行）拆分——v1.4.9 起每个功能版本顺带拆出 1 个控制器（MonitorRxController → FilterPanelController → FunctionPanelController），根包按 device/ui/data 归位
+- **暂缓**：CAN FD（受经典 CAN 硬件限制，待有 FD 硬件启动）
 - ~~j1939.dbc 导入实测~~（已完成，2026-12）：1.9MB 真实 J1939 全量 DBC（547 报文定义）解析验证通过——544 报文/3809 信号/1858 VAL_ 值表/3618 信号注释/453 报文注释/11 MUX 报文全部正确解析，桌面 JVM 耗时 127ms；dlc=0 Vector 伪报文正确跳过，SG_MUL_VAL_/BA_ 安全忽略；模拟器实测 UI 导入与 EEC1 端到端信号解码（注释+物理值+值表文字）均正常，无需代码修改
 
 ## Release
