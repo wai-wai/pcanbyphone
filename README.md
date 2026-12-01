@@ -107,6 +107,7 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 
 ## Release
 
+- [v1.5.1](release/PCAN-USB-v1.5.1.apk)：技术债专项（无功能变更）——功能页三面板拆分 FunctionPanelController（J1939 网络管理/DM1-DM2 监控/差异分析，FrameWriter 回调解耦发送），修复三面板全展开时内容超高不可滚动（包进 ScrollView，标题固定）；RX 数据编排主链拆分 MonitorRxController（帧统计 RX 全程平均/TX 单次间隔、数据库批量入库缓冲、合并模式聚合+节流刷新、J1939 分发全链，显示层回调接口解耦，TX 共用统计表），MainActivity 1990→1469 行；移除 CurveDataHub 调试日志（JVM 单测 android.util.Log 未 mock 致 5 项失败）；根包按 device/ui/data 归位 18 类（device: 驱动与定时发送，data: 存储，ui: 界面），AndroidManifest Activity 路径同步更新，测试与被测类同包移位，根包 com.smalleryuan.pcan 清空；新增 16 项单测共 140 项全过；模拟器实测 RX 链路/合并聚合/清空/功能页滚动/归位后冒烟均正常
 - [v1.5.0](release/PCAN-USB-v1.5.0.apk)：曲线历史回看 + 差异分析——① 曲线历史回看：RX 路径对有 DBC 定义的报文全量预记录原始帧（每 ID 环形 3000 帧，LRU 上限 64 报文 ≈3MB），首次订阅曲线页时自动回填订阅前历史，页面关闭后通道保留（session 级），重新打开可直接回看全程；② 差异分析（逆向）：功能页新面板统计每报文每字节变化率/位变化直方图（DifferentialAnalyzer 纯 Java），快速定位活跃数据字段与固定字段；新增 8 项单测共 124 项全过；模拟器实测订阅前 25 帧历史回填成功、差异分析 EEC1 B0 97% 变化率 + 位级直方图正确
 - [v1.4.9](release/PCAN-USB-v1.4.9.apk)：标准日志格式导出 + 导入回放——功能页日志管理新增「标准导出」（PCAN Trace .trc V1.1 / GVRET CSV 双格式，流式分批写文件，时间轴相对首帧归零）与「导入回放」（SAF 选文件，自动识别 .trc/CSV 格式，按原始时间轴 × 1x/5x/20x 倍速驱动 RX 全链路——监控列表/数据库/曲线/DBC 解码全部生效，支持暂停/继续/停止）；新增 TraceFileCodec（宽容解析：兼容注释行/大小写/长度字段缺失，乱序时间钳制单调）与 ReplayController（poll 驱动状态机，切速不跳变）两个纯 Java 可测类，11 项新增单测共 116 项全过；技术债第一步：过滤面板逻辑拆分为 FilterPanelController（MainActivity 1990→1754 行）；模拟器实测注入→导出→回放 311 帧全链路闭环
 - [v1.4.8](release/PCAN-USB-v1.4.8.apk)：曲线页文字显示修复——暂停/清空按钮固定 72dp 宽度完整显示两字；图例重构为顶部逐行布局（修复行序颠倒、与 100% Y 轴标注重叠），超宽信号名 ellipsize 截断；时间轴首刻度左对齐/末刻度右对齐（修复两端刻度被屏幕边缘裁剪）；信号勾选 chips 超长名 ellipsize + maxWidth；模拟器实测 4 处修复全部生效
