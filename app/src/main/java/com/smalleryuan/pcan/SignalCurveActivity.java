@@ -68,6 +68,9 @@ public class SignalCurveActivity extends AppCompatActivity
             chip.setTextSize(11);
             chip.setTextColor(0xFFDDDDDD);
             chip.setPadding(chip.getPaddingLeft(), 0, dip(6), 0);
+            chip.setMaxWidth(dip(150));
+            chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            chip.setSingleLine(true);
             final int idx = i;
             chip.setOnCheckedChangeListener((b, checked) -> {
                 int cnt = curveView.toggleChannel(idx);

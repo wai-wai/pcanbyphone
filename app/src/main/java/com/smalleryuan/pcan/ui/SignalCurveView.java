@@ -54,7 +54,7 @@ public class SignalCurveView extends View {
 
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.text.TextPaint textPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
     private final GestureDetector gestureDetector;
@@ -161,13 +161,18 @@ public class SignalCurveView extends View {
         float plotH = h - legendH - timeAxisH;
         if (w <= 0 || plotH <= 0) return;
 
-        // 图例：每可见通道一行 当前值
+        // 图例：从顶部逐行绘制（第 1 行在最上），超宽文字省略号截断
         int legendIdx = 0;
         for (int i = 0; i < channels.size() && i < visible.length; i++) {
             if (!visible[i]) continue;
             CurveDataHub.Channel ch = channels.get(i);
             SeriesBuffer.Snapshot s = ch.buffer.snapshot();
+            float rowTop = dip(LEGEND_H_DP) * legendIdx;
+            // 色块（行左侧）
             linePaint.setColor(CURVE_COLORS[i]);
+            linePaint.setStyle(Paint.Style.FILL);
+            c.drawRect(dip(2), rowTop + dip(6), dip(6), rowTop + dip(10), linePaint);
+            linePaint.setStyle(Paint.Style.STROKE);
             String valText;
             if (s.values.length == 0) {
                 valText = ch.signal.name + " = --";
@@ -177,12 +182,15 @@ public class SignalCurveView extends View {
                         + com.smalleryuan.pcan.dbc.DbcParser.formatPhysical(v)
                         + (ch.signal.unit.isEmpty() ? "" : " " + ch.signal.unit);
             }
-            c.drawText(valText, dip(6), legendH - dip(4) - dip(LEGEND_H_DP) * legendIdx, textPaint);
-            // 图例小色块
-            linePaint.setStyle(Paint.Style.FILL);
-            c.drawRect(dip(1), legendH - dip(12) - dip(LEGEND_H_DP) * legendIdx,
-                    dip(5), legendH - dip(8) - dip(LEGEND_H_DP) * legendIdx, linePaint);
-            linePaint.setStyle(Paint.Style.STROKE);
+            // 超宽截断，避免溢出屏幕
+            float maxW = w - dip(10) - dip(4);
+            CharSequence clipped = maxW > 0
+                    ? android.text.TextUtils.ellipsize(valText, textPaint, maxW,
+                            android.text.TextUtils.TruncateAt.END)
+                    : valText;
+            textPaint.setColor(CURVE_COLORS[i]);
+            c.drawText(clipped.toString(), dip(10), rowTop + dip(12), textPaint);
+            textPaint.setColor(0xFFBBBBBB);
             legendIdx++;
         }
 
@@ -295,12 +303,22 @@ public class SignalCurveView extends View {
     }
 
     private void drawTimeAxis(Canvas c, int w, float axisTop, long start, long end) {
-        textPaint.setTextAlign(Paint.Align.CENTER);
         java.text.SimpleDateFormat fmt =
                 new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault());
         for (int i = 0; i <= 4; i++) {
             long t = start + (end - start) * i / 4;
-            c.drawText(fmt.format(new java.util.Date(t)), w * i / 4f, axisTop + dip(12), textPaint);
+            float x = w * i / 4f;
+            // 首格左对齐、末格右对齐，避免文字被屏幕边缘裁剪
+            if (i == 0) {
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                x += dip(2);
+            } else if (i == 4) {
+                textPaint.setTextAlign(Paint.Align.RIGHT);
+                x -= dip(2);
+            } else {
+                textPaint.setTextAlign(Paint.Align.CENTER);
+            }
+            c.drawText(fmt.format(new java.util.Date(t)), x, axisTop + dip(12), textPaint);
         }
         textPaint.setTextAlign(Paint.Align.LEFT);
     }
