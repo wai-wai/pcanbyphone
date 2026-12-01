@@ -858,6 +858,61 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- DM1 故障监控入口 -->
+        <LinearLayout
+            android:id="@+id/ll_dm1_monitor"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="12dp">
+
+            <Button
+                android:id="@+id/btn_dm1_monitor"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="DM1 故障监控"
+                android:textSize="14sp"
+                android:textColor="#ffffff"
+                android:background="@drawable/bg_btn_blue_selector"/>
+
+            <!-- DM1 故障监控展开内容 -->
+            <LinearLayout
+                android:id="@+id/dm1_monitor_content"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="12dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_card"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:id="@+id/tv_dm1_summary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="活跃故障：0"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary"/>
+
+                    <TextView
+                        android:id="@+id/tv_dm1_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textSize="11sp"
+                        android:textColor="@color/text_primary"
+                        android:fontFamily="monospace"
+                        android:text="（无活跃故障）"/>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
     </LinearLayout>
 
     <!-- 底部导航 -->

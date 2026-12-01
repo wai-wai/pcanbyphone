@@ -114,6 +114,13 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvJ1939Devices;
     private final java.util.Random j1939Random = new java.util.Random();
 
+    // DM1 活跃故障码实时监控（PGN 0xFECA）
+    private final com.smalleryuan.pcan.j1939.Dm1Monitor dm1Monitor =
+            new com.smalleryuan.pcan.j1939.Dm1Monitor();
+    private View dm1MonitorContent;
+    private TextView tvDm1Summary;
+    private TextView tvDm1List;
+
     private static final int REQ_PICK_DBC = 1001;
     private static final String DBC_PREFS = "dbc";
     private static final String DBC_PREF_URI = "uri";
@@ -237,6 +244,12 @@ public class MainActivity extends AppCompatActivity {
                     && j1939NetworkContent != null
                     && j1939NetworkContent.getVisibility() == View.VISIBLE) {
                 refreshJ1939DeviceList();
+            }
+            // 功能页 DM1 面板展开时刷新活跃故障列表
+            if (functionPage != null && functionPage.getVisibility() == View.VISIBLE
+                    && dm1MonitorContent != null
+                    && dm1MonitorContent.getVisibility() == View.VISIBLE) {
+                refreshDm1List();
             }
             uiHandler.postDelayed(this, UI_REFRESH_INTERVAL_MS);
         }
@@ -971,6 +984,17 @@ public class MainActivity extends AppCompatActivity {
         });
         btnJ1939Claim.setOnClickListener(v -> onJ1939ClaimClicked());
         btnJ1939Request.setOnClickListener(v -> onJ1939RequestClicked());
+
+        // DM1 故障监控面板
+        dm1MonitorContent = functionPage.findViewById(R.id.dm1_monitor_content);
+        tvDm1Summary = functionPage.findViewById(R.id.tv_dm1_summary);
+        tvDm1List = functionPage.findViewById(R.id.tv_dm1_list);
+        Button btnDm1Monitor = functionPage.findViewById(R.id.btn_dm1_monitor);
+        btnDm1Monitor.setOnClickListener(v -> {
+            boolean show = dm1MonitorContent.getVisibility() != View.VISIBLE;
+            dm1MonitorContent.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) refreshDm1List();
+        });
     }
 
     private void loadJ1939IdentityInputs() {
@@ -1076,6 +1100,30 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         tvJ1939Devices.setText(sb.toString());
+    }
+
+    /** 刷新 DM1 活跃故障列表（汇总行 + 多行明细） */
+    private void refreshDm1List() {
+        if (tvDm1Summary == null || tvDm1List == null) return;
+        List<com.smalleryuan.pcan.j1939.Dm1Monitor.DtcWithSource> snap = dm1Monitor.getSnapshot();
+        tvDm1Summary.setText("活跃故障：" + snap.size());
+        if (snap.isEmpty()) {
+            tvDm1List.setText("（无活跃故障）");
+            return;
+        }
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault());
+        StringBuilder sb = new StringBuilder();
+        for (com.smalleryuan.pcan.j1939.Dm1Monitor.DtcWithSource d : snap) {
+            String spnName = com.smalleryuan.pcan.j1939.Dm1Monitor.spnName(d.record.spn);
+            String fmiName = com.smalleryuan.pcan.j1939.Dm1Monitor.fmiName(d.record.fmi);
+            sb.append(String.format("SPN:%d%s FMI:%d%s OC:%d SA:0x%02X 首发:%s%n",
+                    d.record.spn, spnName.isEmpty() ? "" : "(" + spnName + ")",
+                    d.record.fmi, fmiName.isEmpty() ? "" : "(" + fmiName + ")",
+                    d.record.oc, d.sa,
+                    fmt.format(new java.util.Date(d.record.firstSeenMs))));
+        }
+        tvDm1List.setText(sb.toString());
     }
 
     private void togglePcanPower() {
@@ -1827,6 +1875,10 @@ public class MainActivity extends AppCompatActivity {
                     writeJ1939Frames(claimResp, j1939Random.nextInt(
                             com.smalleryuan.pcan.j1939.AddressManager.RESPONSE_DELAY_MAX_MS));
                 }
+            }
+            // DM1（PGN 0xFECA）：喂入故障码实时监控
+            if (jInfo.pgn == 0xFECA) {
+                dm1Monitor.feed(fId, safeData, fDlc, nowMs);
             }
             com.smalleryuan.pcan.j1939.J1939Decoder.Completed tpDone =
                     tpAssembler.feed(fId, safeData, fDlc, nowMs);

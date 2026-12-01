@@ -290,26 +290,70 @@ public final class J1939Decoder {
         }
     }
 
+    /** 结构化 DTC：故障码 SPN + 失效模式 FMI + 出现次数 OC */
+    public static final class Dtc {
+        public final int spn;
+        public final int fmi;
+        public final int oc;
+
+        public Dtc(int spn, int fmi, int oc) {
+            this.spn = spn;
+            this.fmi = fmi;
+            this.oc = oc;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof Dtc)) return false;
+            Dtc d = (Dtc) o;
+            return spn == d.spn && fmi == d.fmi;
+        }
+
+        @Override
+        public int hashCode() {
+            return spn * 31 + fmi;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("[SPN:%d FMI:%d OC:%d]", spn, fmi, oc);
+        }
+    }
+
     /**
-     * DM1/DM2 DTC 列表解码：前2字节为故障总数(LE)，随后每4字节一个DTC。
+     * DM1/DM2 DTC 列表结构化解码：前2字节为故障总数(LE)，随后每4字节一个DTC。
      * DTC 布局：SPN低8位 | SPN中8位 | [SPN高5位][FMI低3位] | [FMI高2位][出现次数6位]
-     * @return "2个故障 [SPN:100 FMI:0 OC:1] [SPN:84 FMI:19 OC:3]"，无有效数据返回 null
+     * @return DTC 列表（最多16个），无有效数据返回 null
      */
-    public static String decodeDtcList(byte[] data, int dlc) {
+    public static List<Dtc> decodeDtcListStructured(byte[] data, int dlc) {
         if (data == null || dlc < 2) return null;
         int total = (data[0] & 0xFF) | (data[1] & 0xFF) << 8;
-        StringBuilder sb = new StringBuilder();
-        int count = 0;
-        for (int off = 2; off + 3 < dlc && count < 16; off += 4, count++) {
+        if (total == 0) return new ArrayList<>(); // 空 DM1：后续字节为填充，忽略
+        List<Dtc> out = new ArrayList<>();
+        for (int off = 2; off + 3 < dlc && out.size() < 16; off += 4) {
             int spn = (data[off] & 0xFF)
                     | (data[off + 1] & 0xFF) << 8
                     | (data[off + 2] & 0x1F) << 16;
             int fmi = ((data[off + 2] >> 5) & 0x7) | (data[off + 3] & 0x3) << 3;
             int oc = (data[off + 3] >> 2) & 0x3F;
-            sb.append(String.format(" [SPN:%d FMI:%d OC:%d]", spn, fmi, oc));
+            out.add(new Dtc(spn, fmi, oc));
         }
-        if (count == 0) return total == 0 ? "无故障" : null;
-        return count + "个故障(共" + total + ")" + sb;
+        if (out.isEmpty()) return total == 0 ? new ArrayList<>() : null;
+        return out;
+    }
+
+    /**
+     * DM1/DM2 DTC 列表解码（文本版，复用结构化解码）。
+     * @return "2个故障(共2) [SPN:100 FMI:0 OC:1] [SPN:84 FMI:19 OC:3]"，无有效数据返回 null
+     */
+    public static String decodeDtcList(byte[] data, int dlc) {
+        List<Dtc> list = decodeDtcListStructured(data, dlc);
+        if (list == null) return null;
+        if (list.isEmpty()) return "无故障";
+        int total = (data[0] & 0xFF) | (data[1] & 0xFF) << 8;
+        StringBuilder sb = new StringBuilder();
+        for (Dtc d : list) sb.append(' ').append(d.toString());
+        return list.size() + "个故障(共" + total + ")" + sb;
     }
 
     // ---------------- TP BAM 多包重组 ----------------
