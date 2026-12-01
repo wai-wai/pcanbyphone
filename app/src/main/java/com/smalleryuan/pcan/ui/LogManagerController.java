@@ -89,11 +89,317 @@ public class LogManagerController {
         // 导出日志按钮
         activity.findViewById(R.id.btn_export_logs).setOnClickListener(v -> exportLogsWithDateRange());
 
+        // 标准格式导出（PCAN .trc / GVRET CSV）
+        activity.findViewById(R.id.btn_export_std).setOnClickListener(v -> showStdExportDialog());
+
+        // 导入回放（选择文件 → 解析 → 按原始时间轴重放）
+        activity.findViewById(R.id.btn_replay_logs).setOnClickListener(v -> startReplayPicker());
+
         // 预览日志按钮
         activity.findViewById(R.id.btn_preview_logs).setOnClickListener(v -> showLogPreviewDialog());
 
         // 清理全部日志按钮
         activity.findViewById(R.id.btn_clear_all_logs).setOnClickListener(v -> showClearLogsDialog());
+    }
+
+    // ========== 标准格式导出 ==========
+
+    /** 标准导出对话框：格式选择 + 复用面板时间范围，流式写文件 */
+    private void showStdExportDialog() {
+        String[] formats = {"PCAN Trace (.trc)", "GVRET CSV (.csv)"};
+        new AlertDialog.Builder(activity)
+                .setTitle("标准格式导出")
+                .setItems(formats, (dialog, which) -> exportStd(which == 0))
+                .show();
+    }
+
+    private void exportStd(boolean trcFormat) {
+        EditText etStartDate = activity.findViewById(R.id.et_export_start_date);
+        EditText etStartTime = activity.findViewById(R.id.et_export_start_time);
+        EditText etEndDate = activity.findViewById(R.id.et_export_end_date);
+        EditText etEndTime = activity.findViewById(R.id.et_export_end_time);
+        String startDate = etStartDate.getText().toString().trim();
+        String endDate = etEndDate.getText().toString().trim();
+        if (startDate.isEmpty() || endDate.isEmpty()) {
+            Toast.makeText(activity, "请选择日期", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String startTime0 = etStartTime.getText().toString().trim();
+        String endTime0 = etEndTime.getText().toString().trim();
+        final String startTime = startTime0.length() == 5 ? startTime0 + ":00" : startTime0;
+        final String endTime = endTime0.length() == 5 ? endTime0 + ":00" : endTime0;
+
+        queryExecutor.submit(() -> {
+            long startMs = dbHelper.parseDateTime(startDate, startTime);
+            long endMs = dbHelper.parseDateTime(endDate, endTime);
+            if (startMs == 0 || endMs == 0) {
+                uiHandler.post(() -> Toast.makeText(activity, "日期时间格式错误", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            String ext = trcFormat ? ".trc" : ".csv";
+            File downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File outputFile = new File(downloadDir,
+                    "pcan_" + startDate + "_to_" + endDate + ext);
+
+            long total = dbHelper.getLogsCount(startMs, endMs);
+            if (total <= 0) {
+                uiHandler.post(() -> Toast.makeText(activity, "该时间段没有日志", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            uiHandler.post(() -> showExportProgress(total));
+            int format = trcFormat ? com.smalleryuan.pcan.util.TraceFileCodec.TraceWriter.FORMAT_TRC
+                    : com.smalleryuan.pcan.util.TraceFileCodec.TraceWriter.FORMAT_GVRET_CSV;
+            boolean ok;
+            try (java.io.BufferedWriter w = new java.io.BufferedWriter(new java.io.FileWriter(outputFile))) {
+                com.smalleryuan.pcan.util.TraceFileCodec.TraceWriter tw =
+                        new com.smalleryuan.pcan.util.TraceFileCodec.TraceWriter(w, format);
+                int offset = 0;
+                long baseMs = -1;
+                boolean failed = false;
+                while (offset < total) {
+                    List<DBHelper.LogRecord> batch =
+                            dbHelper.getLogsPaginated(startMs, endMs, offset, 500);
+                    if (batch.isEmpty()) break;
+                    for (DBHelper.LogRecord r : batch) {
+                        if (baseMs < 0) baseMs = r.timestamp;
+                        com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame f =
+                                toReplayFrame(r, baseMs);
+                        try {
+                            tw.append(f);
+                        } catch (Exception e) {
+                            failed = true;
+                            break;
+                        }
+                    }
+                    offset += batch.size();
+                    int done = offset;
+                    uiHandler.post(() -> updateExportProgress(done, (int) total));
+                    if (failed) break;
+                }
+                ok = !failed;
+            } catch (Exception e) {
+                ok = false;
+            }
+            boolean success = ok;
+            String fileName = outputFile.getName();
+            uiHandler.post(() -> {
+                dismissExportProgress();
+                if (success) {
+                    Toast.makeText(activity, "已导出 " + fileName + "（"
+                            + total + " 帧）", Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(activity, "标准导出失败", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
+    /** 日志记录 → 回放帧（hex 文本转字节；时间基准由调用方修正） */
+    private com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame toReplayFrame(
+            DBHelper.LogRecord r, long baseMs) {
+        if (baseMs < 0) baseMs = r.timestamp;
+        byte[] data = parseHexBytes(r.dataStr);
+        int dlc = r.dlc > 0 ? r.dlc : (data != null ? data.length : 0);
+        if (data == null) data = new byte[0];
+        boolean tx = "TX".equalsIgnoreCase(r.type);
+        long tsUs = (r.timestamp - baseMs) * 1000L;
+        return new com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame(
+                tsUs, r.frameId, r.isExtended, tx, dlc, data);
+    }
+
+    private static byte[] parseHexBytes(String s) {
+        if (s == null || s.isEmpty()) return new byte[0];
+        String[] parts = s.trim().split("\\s+");
+        byte[] out = new byte[parts.length];
+        int n = 0;
+        for (String p : parts) {
+            if (p.length() > 2) continue;
+            try {
+                out[n++] = (byte) Integer.parseInt(p, 16);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (n != out.length) {
+            byte[] trimmed = new byte[n];
+            System.arraycopy(out, 0, trimmed, 0, n);
+            return trimmed;
+        }
+        return out;
+    }
+
+    // ========== 导入回放 ==========
+
+    /** 回放帧投递接口（MainActivity 实现：喂 processReceivedFrame RX 路径） */
+    public interface ReplaySink {
+        void onReplayFrame(com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame frame);
+    }
+
+    private final com.smalleryuan.pcan.util.ReplayController replayController =
+            new com.smalleryuan.pcan.util.ReplayController();
+    private ReplaySink replaySink;
+    private android.app.AlertDialog replayDialog;
+    private android.widget.TextView replayStatus;
+    private Button btnPauseResume;
+    private boolean replayRunning = false;
+    private final Runnable replayTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!replayRunning) return;
+            long nowUs = System.nanoTime() / 1000L;
+            List<com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame> due = replayController.poll(nowUs);
+            if (replaySink != null) {
+                for (com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame f : due) {
+                    replaySink.onReplayFrame(f);
+                }
+            }
+            if (replayStatus != null) {
+                replayStatus.setText("进度: " + replayController.getCursor() + " / "
+                        + replayController.getTotal() + " 帧（" + replayController.getSpeed() + "x）");
+            }
+            if (replayController.getCursor() >= replayController.getTotal()) {
+                stopReplay();
+                Toast.makeText(activity, "回放完成", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            uiHandler.postDelayed(this, 10);
+        }
+    };
+
+    /** 启动 SAF 文件选择（结果由 MainActivity.onActivityResult 转发 handleReplayUri） */
+    private void startReplayPicker() {
+        if (replayRunning) {
+            Toast.makeText(activity, "回放进行中，请先停止", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        activity.startActivityForResult(intent, REQ_PICK_REPLAY);
+    }
+
+    private static final int REQ_PICK_REPLAY = 1002;
+
+    /** MainActivity.onActivityResult 转发入口：解析文件并弹出回放控制对话框 */
+    public void handleReplayUri(android.net.Uri uri, ReplaySink sink) {
+        replaySink = sink;
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                java.io.BufferedReader r = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(
+                                activity.getContentResolver().openInputStream(uri), "UTF-8"));
+                // 启发式：首行含 Time, 表头 → GVRET CSV；含 PCAN-Trace 或 Rxd → .trc
+                r.mark(4096);
+                String first = r.readLine();
+                String head = first != null ? first.toUpperCase(java.util.Locale.ROOT) : "";
+                List<com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame> frames;
+                if (head.startsWith("TIME,") || head.contains("TIME,TYPE")) {
+                    frames = com.smalleryuan.pcan.util.TraceFileCodec.parseGvretCsv(r);
+                } else if (head.contains("PCAN-TRACE") || head.contains("RXD") || head.contains("TXD")) {
+                    frames = com.smalleryuan.pcan.util.TraceFileCodec.parseTrc(r);
+                } else {
+                    // 再扫几行找 Rxd/Txd 或 Time,
+                    r.reset();
+                    String line;
+                    boolean csv = false, decided = false;
+                    for (int i = 0; i < 20 && (line = r.readLine()) != null; i++) {
+                        String u = line.trim().toUpperCase(java.util.Locale.ROOT);
+                        if (u.startsWith("TIME,")) { csv = true; decided = true; break; }
+                        if (u.startsWith("RXD") || u.startsWith("TXD")) { csv = false; decided = true; break; }
+                    }
+                    if (!decided) {
+                        uiHandler.post(() -> Toast.makeText(activity,
+                                "无法识别文件格式（支持 .trc / GVRET CSV）", Toast.LENGTH_LONG).show());
+                        return;
+                    }
+                    r.reset();
+                    frames = csv ? com.smalleryuan.pcan.util.TraceFileCodec.parseGvretCsv(r)
+                            : com.smalleryuan.pcan.util.TraceFileCodec.parseTrc(r);
+                }
+                r.close();
+                List<com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame> parsed = frames;
+                uiHandler.post(() -> {
+                    if (parsed.isEmpty()) {
+                        Toast.makeText(activity, "未解析到任何帧", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    showReplayDialog(parsed);
+                });
+            } catch (Exception e) {
+                uiHandler.post(() -> Toast.makeText(activity,
+                        "解析失败: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }, queryExecutor);
+    }
+
+    /** 回放控制对话框：进度 + 倍速 + 暂停/停止 */
+    private void showReplayDialog(List<com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame> frames) {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(activity);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * activity.getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+
+        replayStatus = new android.widget.TextView(activity);
+        replayStatus.setText("共 " + frames.size() + " 帧");
+        replayStatus.setTextSize(13);
+        box.addView(replayStatus);
+
+        android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+
+        btnPauseResume = new Button(activity);
+        btnPauseResume.setText("暂停");
+        btnPauseResume.setOnClickListener(v -> {
+            long nowUs = System.nanoTime() / 1000L;
+            if (replayController.isPaused()) {
+                replayController.resume(nowUs);
+                btnPauseResume.setText("暂停");
+            } else {
+                replayController.pause(nowUs);
+                btnPauseResume.setText("继续");
+            }
+        });
+        row.addView(btnPauseResume, new android.widget.LinearLayout.LayoutParams(0,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        for (double sp : new double[]{1.0, 5.0, 20.0}) {
+            Button b = new Button(activity);
+            b.setText((int) sp + "x");
+            b.setOnClickListener(v -> replayController.setSpeed(sp, System.nanoTime() / 1000L));
+            row.addView(b, new android.widget.LinearLayout.LayoutParams(0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        box.addView(row);
+
+        Button btnStop = new Button(activity);
+        btnStop.setText("停止回放");
+        btnStop.setOnClickListener(v -> stopReplay());
+        box.addView(btnStop, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        replayDialog = new AlertDialog.Builder(activity)
+                .setTitle("日志回放")
+                .setView(box)
+                .setOnDismissListener(d -> stopReplay())
+                .show();
+
+        replayController.setFrames(frames);
+        replayController.start(System.nanoTime() / 1000L);
+        replayRunning = true;
+        uiHandler.postDelayed(replayTick, 10);
+    }
+
+    private void stopReplay() {
+        replayRunning = false;
+        replayController.stop();
+        uiHandler.removeCallbacks(replayTick);
+        if (replayDialog != null) {
+            AlertDialog d = replayDialog;
+            replayDialog = null;
+            d.dismiss();
+        }
+        replayStatus = null;
+        btnPauseResume = null;
     }
 
     // ========== 日志统计 ==========

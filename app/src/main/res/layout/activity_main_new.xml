@@ -634,6 +634,36 @@
                         android:textColor="#ffffff"
                         android:background="@drawable/bg_btn_blue_selector"
                         android:layout_marginTop="8dp"/>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:layout_marginTop="6dp">
+                        <Button
+                            android:id="@+id/btn_export_std"
+                            android:layout_width="0dp"
+                            android:layout_height="36dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="标准导出"
+                            android:textSize="12sp"
+                            android:textColor="#ffffff"
+                            android:background="@drawable/bg_btn_green_selector"/>
+                        <Button
+                            android:id="@+id/btn_replay_logs"
+                            android:layout_width="0dp"
+                            android:layout_height="36dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:layout_marginStart="6dp"
+                            android:text="导入回放"
+                            android:textSize="12sp"
+                            android:textColor="#ffffff"
+                            android:background="@drawable/bg_btn_orange"/>
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- 当天日志预览区域 -->

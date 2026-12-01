@@ -55,7 +55,7 @@ public class MainActivity extends AppCompatActivity {
     private Button btnFunction;
     private View debugPage;
     private View functionPage;
-    private View filterPanel;
+    private View filterPanelView;
     private long lastBackTime = 0;
     private static final long EXIT_INTERVAL = 2000;
 
@@ -74,14 +74,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean rxActive = false;
     private volatile long lastTxTimeMs = 0;
     private volatile long lastRxTimeMs = 0;
-    private TextView tvFilterStatus;
     private Button btnPause;
 
-    private EditText etFilterIds;
     private CheckBox cbMergeFrames;
     private CheckBox cbShowTx;
     private CheckBox cbJ1939;
-    private CheckBox cbFilterEnabled;
     private Button btnLoadDbc;
     private TextView tvDbcStatus;
 
@@ -92,8 +89,6 @@ public class MainActivity extends AppCompatActivity {
     private com.smalleryuan.pcan.adapter.MergedAdapter mergedAdapter;
     private androidx.lifecycle.MutableLiveData<java.util.List<com.smalleryuan.pcan.entity.MergedItem>> mergedLiveData;
     private volatile boolean mergeModeEnabled = false;
-    // 过滤使能开关：false 时所有帧直接放行（规则保留在输入框和数据库中）
-    private volatile boolean filterEnabled = true;
     private volatile boolean showTxEnabled = true;
     private volatile boolean showJ1939 = false;
     // J1939 BAM 多包重组器（勾选J1939时对RX扩展帧生效）
@@ -126,6 +121,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvDm2List;
 
     private static final int REQ_PICK_DBC = 1001;
+    private static final int REQ_PICK_REPLAY = 1002;
     private static final String DBC_PREFS = "dbc";
     private static final String DBC_PREF_URI = "uri";
 
@@ -374,32 +370,8 @@ public class MainActivity extends AppCompatActivity {
     private int trackingFrameId = -1; // 当前跟踪显示的帧ID
     private String trackingFrameType = ""; // "RX" or "TX"
 
-    // CAN ID 过滤器：精确/范围/掩码规则，解析与匹配线程安全（热路径无锁）
-    private final com.smalleryuan.pcan.filter.CanIdFilter idFilter = new com.smalleryuan.pcan.filter.CanIdFilter();
-
-    // ---------------- 过滤规则列表（勾选式 UI）----------------
-    // 数据源是 filterEntries（仅 UI 线程访问）；每次变更后重建"选中规则"表达式文本，
-    // 通过 idFilter.parse() 整体替换快照，供 RX 轮询线程无锁匹配。
-    /** 过滤规则条目 */
-    private static class FilterEntry {
-        static final int TYPE_EXACT = 0, TYPE_RANGE = 1, TYPE_MASK = 2;
-        final String text;            // 显示/持久化文本，如 "123" / "100-1FF" / "300:7F0"
-        final int type;
-        final int lo;                 // 精确=ID；范围=下界；掩码=value
-        final int hi;                 // 精确=ID；范围=上界；掩码=mask
-        boolean selected;
-        FilterEntry(String text, int type, int lo, int hi, boolean selected) {
-            this.text = text;
-            this.type = type;
-            this.lo = lo;
-            this.hi = hi;
-            this.selected = selected;
-        }
-    }
-    private final java.util.List<FilterEntry> filterEntries = new java.util.ArrayList<>(); // 仅 UI 线程
-    private View filterDetail;
-    private android.widget.LinearLayout llFilterList;
-    private Button btnFilterExpand;
+    // 过滤面板（规则增删改选、使能开关、持久化）已拆分至 FilterPanelController
+    private com.smalleryuan.pcan.ui.FilterPanelController filterPanel;
 
     // 设备通过 PCANDeviceHolder.setSelectedDevice() 在启动前注入，
     // MainActivity.onCreate() 会自动读取并打开，无需通过此方法传递。
@@ -453,21 +425,10 @@ public class MainActivity extends AppCompatActivity {
             boolean savedMergeEnabled = filterConfigRepository.isMergeEnabled();
             boolean savedFilterEnabled = filterConfigRepository.isFilterEnabled();
             uiHandler.post(() -> {
-                // 持久化的规则文本恢复为"已选中"的规则条目
-                String saved = savedFilterText == null ? "" : savedFilterText.trim();
-                for (String part : saved.split("[,，\\s]+")) {
-                    if (part.isEmpty()) continue;
-                    FilterEntry e = parseFilterPart(part);
-                    if (e == null) continue;
-                    e.selected = true;
-                    filterEntries.add(e);
-                }
-                idFilter.parse(saved);
+                // 过滤规则/使能恢复在 FilterPanelController，合并模式留在本类
+                filterPanel.restore(savedFilterText, savedFilterEnabled);
                 mergeModeEnabled = savedMergeEnabled;
                 cbMergeFrames.setChecked(savedMergeEnabled);
-                filterEnabled = savedFilterEnabled;
-                cbFilterEnabled.setChecked(savedFilterEnabled);
-                updateFilterStatusText();
             });
         });
 
@@ -596,10 +557,12 @@ public class MainActivity extends AppCompatActivity {
     private void initDebugPage() {
         debugPage = findViewById(R.id.page_debug);
         functionPage = findViewById(R.id.page_function);
-        filterPanel = findViewById(R.id.filter_panel);
+        filterPanelView = findViewById(R.id.filter_panel);
 
-        tvFilterStatus = findViewById(R.id.tv_filter_status);
-        cbFilterEnabled = findViewById(R.id.cb_filter_enabled);
+        filterPanel = new com.smalleryuan.pcan.ui.FilterPanelController(
+                this, filterConfigRepository, dbExecutor);
+        filterPanel.bind(cbMergeFrames);
+
         btnPause = findViewById(R.id.btn_pause);
         btnPcanPower = findViewById(R.id.btn_pcan_power);
         spinnerBaudrate = findViewById(R.id.spinner_baudrate);
@@ -607,12 +570,11 @@ public class MainActivity extends AppCompatActivity {
         rxIndicator = findViewById(R.id.rx_indicator);
         tvRxCount = findViewById(R.id.tv_rx_count);
         tvTxCount = findViewById(R.id.tv_tx_count);
-        
+
         // 设备状态视图
         vDeviceStatus = findViewById(R.id.v_device_status);
         tvDeviceStatus = findViewById(R.id.tv_device_status);
 
-        etFilterIds = findViewById(R.id.et_filter_ids);
         cbMergeFrames = findViewById(R.id.cb_merge_frames);
         cbShowTx = findViewById(R.id.cb_show_tx);
         cbJ1939 = findViewById(R.id.cb_j1939);
@@ -739,24 +701,7 @@ public class MainActivity extends AppCompatActivity {
             autoScrollToBottom = true;
         });
 
-        filterDetail = findViewById(R.id.filter_detail);
-        llFilterList = findViewById(R.id.ll_filter_list);
-        btnFilterExpand = findViewById(R.id.btn_filter_expand);
-        btnFilterExpand.setOnClickListener(v -> {
-            boolean show = filterDetail.getVisibility() != View.VISIBLE;
-            filterDetail.setVisibility(show ? View.VISIBLE : View.GONE);
-            btnFilterExpand.setText(show ? "折叠" : "展开");
-            if (show) buildFilterListUi();
-        });
-        findViewById(R.id.btn_add_filter).setOnClickListener(v -> addFilterFromInput());
-        findViewById(R.id.btn_filter_unselect).setOnClickListener(v -> unselectAllFilterEntries());
-        cbFilterEnabled.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (isChecked == filterEnabled) return; // 启动加载配置时的回调，忽略
-            filterEnabled = isChecked;
-            updateFilterStatusText();
-            dbExecutor.execute(() -> filterConfigRepository.setFilterEnabled(isChecked));
-            Toast.makeText(this, isChecked ? "过滤已启用" : "过滤已禁用，全部帧放行", Toast.LENGTH_SHORT).show();
-        });
+        // 过滤面板绑定与使能开关监听已移入 FilterPanelController.bind()
 
         cbMergeFrames.setOnCheckedChangeListener((buttonView, isChecked) -> {
             mergeModeEnabled = isChecked;
@@ -1352,7 +1297,7 @@ public class MainActivity extends AppCompatActivity {
     private void showDebugPage() {
         debugPage.setVisibility(View.VISIBLE);
         functionPage.setVisibility(View.GONE);
-        filterPanel.setVisibility(View.VISIBLE);
+        filterPanelView.setVisibility(View.VISIBLE);
         btnDebug.setTextColor(getColor(R.color.white));
         btnFunction.setTextColor(getColor(R.color.light_gray));
         if (sendBtn != null) {
@@ -1363,112 +1308,12 @@ public class MainActivity extends AppCompatActivity {
     private void showFunctionPage() {
         debugPage.setVisibility(View.GONE);
         functionPage.setVisibility(View.VISIBLE);
-        filterPanel.setVisibility(View.GONE);
+        filterPanelView.setVisibility(View.GONE);
         btnDebug.setTextColor(getColor(R.color.light_gray));
         btnFunction.setTextColor(getColor(R.color.white));
         if (sendBtn != null) {
             sendBtn.setTextColor(getColor(R.color.light_gray));
         }
-    }
-
-    /** 手动添加过滤规则（解析输入框，支持逗号/空格分隔多条） */
-    private void addFilterFromInput() {
-        String input = etFilterIds.getText().toString().trim();
-        if (input.isEmpty()) {
-            Toast.makeText(this, "请输入过滤规则", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        java.util.List<String> invalid = new java.util.ArrayList<>();
-        boolean changed = false;
-        for (String part : input.split("[,，\\s]+")) {
-            if (part.isEmpty()) continue;
-            FilterEntry e = parseFilterPart(part);
-            if (e == null) { invalid.add(part); continue; }
-            e.selected = true;
-            FilterEntry existing = findFilterEntry(e.text);
-            if (existing != null) {
-                existing.selected = true;
-            } else {
-                filterEntries.add(e);
-            }
-            changed = true;
-        }
-        if (!invalid.isEmpty()) {
-            Toast.makeText(this, "无效条目(忽略): " + String.join(" ", invalid), Toast.LENGTH_LONG).show();
-        }
-        if (changed) {
-            etFilterIds.setText("");
-            applyRulesSnapshot();
-            buildFilterListUi();
-        }
-    }
-
-    /** 解析单条规则文本（精确/范围/掩码），非法返回 null */
-    private FilterEntry parseFilterPart(String partRaw) {
-        String part = partRaw.trim().toUpperCase(java.util.Locale.ROOT);
-        if (part.isEmpty()) return null;
-        int dash = part.indexOf('-');
-        int colon = part.indexOf(':');
-        try {
-            if (dash > 0 && part.indexOf('-', dash + 1) < 0) {
-                int lo = Integer.parseInt(part.substring(0, dash).trim(), 16);
-                int hi = Integer.parseInt(part.substring(dash + 1).trim(), 16);
-                if (lo > hi) { int t = lo; lo = hi; hi = t; }
-                return new FilterEntry(part, FilterEntry.TYPE_RANGE, lo, hi, false);
-            } else if (colon > 0 && part.indexOf(':', colon + 1) < 0) {
-                int value = Integer.parseInt(part.substring(0, colon).trim(), 16);
-                int mask = Integer.parseInt(part.substring(colon + 1).trim(), 16);
-                if (value < 0 || mask < 0) return null;
-                return new FilterEntry(part, FilterEntry.TYPE_MASK, value, mask, false);
-            } else {
-                int id = Integer.parseInt(part, 16);
-                if (id < 0) return null;
-                String hex = Integer.toHexString(id).toUpperCase(java.util.Locale.ROOT);
-                return new FilterEntry(hex, FilterEntry.TYPE_EXACT, id, id, false);
-            }
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    private FilterEntry findFilterEntry(String text) {
-        for (FilterEntry e : filterEntries) {
-            if (e.text.equals(text)) return e;
-        }
-        return null;
-    }
-
-    /** 规则变更后：重建匹配快照 + 持久化 + 刷新状态文本 */
-    private void applyRulesSnapshot() {
-        StringBuilder sb = new StringBuilder();
-        for (FilterEntry e : filterEntries) {
-            if (e.selected) {
-                if (sb.length() > 0) sb.append(",");
-                sb.append(e.text);
-            }
-        }
-        String text = sb.toString();
-        idFilter.parse(text);
-        updateFilterStatusText();
-        saveFilterConfig(text);
-    }
-
-    private void unselectAllFilterEntries() {
-        boolean changed = false;
-        for (FilterEntry e : filterEntries) {
-            if (e.selected) { e.selected = false; changed = true; }
-        }
-        if (changed) {
-            applyRulesSnapshot();
-            buildFilterListUi();
-            Toast.makeText(this, "已全不选，显示全部帧", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void removeFilterEntry(FilterEntry entry) {
-        filterEntries.remove(entry);
-        applyRulesSnapshot();
-        buildFilterListUi();
     }
 
     // ---------------- 长按报文加入过滤 ----------------
@@ -1485,9 +1330,9 @@ public class MainActivity extends AppCompatActivity {
                         "信号曲线"
                 }, (dialog, which) -> {
                     if (which == 0) {
-                        addFilterExactId(frameId, false);
+                        filterPanel.addFilterExactId(frameId, false);
                     } else if (which == 1) {
-                        addFilterExactId(frameId, true);
+                        filterPanel.addFilterExactId(frameId, true);
                     } else if (which == 2) {
                         android.content.ClipboardManager cm = (android.content.ClipboardManager)
                                 getSystemService(Context.CLIPBOARD_SERVICE);
@@ -1512,110 +1357,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    /**
-     * 把精确 ID 加入过滤列表。
-     * @param onlyThis true=清掉其他选中项只留它（"只看这个 ID"）
-     */
-    private void addFilterExactId(int id, boolean onlyThis) {
-        String hex = Integer.toHexString(id).toUpperCase(java.util.Locale.ROOT);
-        if (onlyThis) {
-            for (FilterEntry e : filterEntries) {
-                e.selected = false;
-            }
-        }
-        FilterEntry existing = findFilterEntry(hex);
-        if (existing != null) {
-            existing.selected = true;
-        } else {
-            FilterEntry e = parseFilterPart(hex);
-            if (e == null) return;
-            e.selected = true;
-            filterEntries.add(e);
-        }
-        applyRulesSnapshot();
-        if (filterDetail != null && filterDetail.getVisibility() == View.VISIBLE) {
-            buildFilterListUi();
-        }
-        Toast.makeText(this, onlyThis ? "已设为只看 " + hex : "已加入过滤并选中: " + hex,
-                Toast.LENGTH_SHORT).show();
-    }
-
-    /** 重建展开区的规则列表 UI（按添加顺序显示） */
-    private void buildFilterListUi() {
-        llFilterList.removeAllViews();
-        for (FilterEntry e : filterEntries) {
-            addFilterRow(e);
-        }
-        if (filterEntries.isEmpty()) {
-            TextView tv = new TextView(this);
-            tv.setText("暂无规则。暂停后长按报文行可把该 ID 加入过滤（默认选中）；也可在下方手动输入。");
-            tv.setTextSize(11);
-            int hintPad = (int) (8 * getResources().getDisplayMetrics().density);
-            tv.setPadding(hintPad, hintPad * 2, hintPad, hintPad * 2);
-            llFilterList.addView(tv);
-        }
-    }
-
-    private void addFilterRow(FilterEntry e) {
-        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
-        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setPadding(0, (int) (4 * getResources().getDisplayMetrics().density), 0,
-                (int) (4 * getResources().getDisplayMetrics().density));
-
-        CheckBox cb = new CheckBox(this);
-        cb.setText(e.text);
-        cb.setTextSize(12);
-        cb.setChecked(e.selected);
-        android.widget.LinearLayout.LayoutParams cbLp = new android.widget.LinearLayout.LayoutParams(
-                0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        cb.setLayoutParams(cbLp);
-        cb.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (isChecked == e.selected) return; // 重建列表时的回调，忽略
-            e.selected = isChecked;
-            applyRulesSnapshot(); // 只刷新状态与快照，不重建列表
-        });
-        row.addView(cb);
-
-        TextView del = new TextView(this);
-        del.setText("✕");
-        del.setTextSize(14);
-        int pad = (int) (10 * getResources().getDisplayMetrics().density);
-        del.setPadding(pad, 0, pad, 0);
-        del.setOnClickListener(v -> removeFilterEntry(e));
-        row.addView(del);
-
-        llFilterList.addView(row);
-    }
-
-    private void saveFilterConfig(String filterText) {
-        final boolean mergeEnabled = cbMergeFrames.isChecked();
-        final boolean filterOn = cbFilterEnabled.isChecked();
-        dbExecutor.execute(() -> {
-            filterConfigRepository.setFilterText(filterText);
-            filterConfigRepository.setMergeEnabled(mergeEnabled);
-            filterConfigRepository.setFilterEnabled(filterOn);
-        });
-    }
-
-    private boolean matchesFilter(int id) {
-        if (!filterEnabled) return true;
-        return idFilter.matches(id);
-    }
-
-    /** 根据使能状态和生效规则数更新过滤状态文本（主线程调用） */
-    private void updateFilterStatusText() {
-        if (!filterEnabled) {
-            tvFilterStatus.setText("已禁用");
-            return;
-        }
-        int n = 0;
-        for (FilterEntry e : filterEntries) {
-            if (e.selected) n++;
-        }
-        tvFilterStatus.setText(n == 0 ? "全部显示" : n + "条生效");
-    }
-
     // ---------------- DBC 加载 ----------------
 
     @Override
@@ -1631,6 +1372,15 @@ public class MainActivity extends AppCompatActivity {
                 Log.w(TAG, "takePersistableUriPermission failed", e);
             }
             loadDbcFromUri(uri, true);
+        } else if (requestCode == REQ_PICK_REPLAY && resultCode == RESULT_OK && data != null
+                && data.getData() != null) {
+            // 日志回放：解析文件后按原始时间轴喂 processReceivedFrame（RX 路径）
+            if (logManagerController != null) {
+                logManagerController.handleReplayUri(data.getData(),
+                        f -> processReceivedFrame(f.frameId, f.isExtended, f.dlc, f.data,
+                                sessionStartTime * 1000L + f.timestampUs,
+                                filterPanel.matchesFilter(f.frameId)));
+            }
         }
     }
 
@@ -1788,7 +1538,7 @@ public class MainActivity extends AppCompatActivity {
                         rxCount.incrementAndGet();
                         lastRxTimeMs = System.currentTimeMillis();
 
-                        boolean passesFilter = matchesFilter(frame.id);
+                        boolean passesFilter = filterPanel.matchesFilter(frame.id);
 
                         final int fId = frame.id;
                         final boolean fExt = frame.isExtended;
