@@ -100,6 +100,16 @@ public class MainActivity extends AppCompatActivity {
     private final com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler tpAssembler =
             new com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler();
 
+    // J1939 网络管理：本机身份（SA/NAME）+ 地址请求应答 + 地址冲突处理
+    private final com.smalleryuan.pcan.j1939.AddressManager addressManager =
+            com.smalleryuan.pcan.j1939.AddressManager.getInstance();
+    private static final String J1939_ADDR_PREFS = "j1939_addr";
+    private View j1939NetworkContent;
+    private EditText etJ1939Sa;
+    private EditText etJ1939Name;
+    private TextView tvJ1939Devices;
+    private final java.util.Random j1939Random = new java.util.Random();
+
     private static final int REQ_PICK_DBC = 1001;
     private static final String DBC_PREFS = "dbc";
     private static final String DBC_PREF_URI = "uri";
@@ -213,6 +223,12 @@ public class MainActivity extends AppCompatActivity {
             }
             updateCounters();
             updateIndicators();
+            // 功能页 J1939 面板展开时刷新在线设备列表
+            if (functionPage != null && functionPage.getVisibility() == View.VISIBLE
+                    && j1939NetworkContent != null
+                    && j1939NetworkContent.getVisibility() == View.VISIBLE) {
+                refreshJ1939DeviceList();
+            }
             uiHandler.postDelayed(this, UI_REFRESH_INTERVAL_MS);
         }
     };
@@ -382,6 +398,13 @@ public class MainActivity extends AppCompatActivity {
         // 初始化定时任务管理器（TimerManager 内部会动态从 holder 取 pcan 实例，无需传入）
         TimerManager.getInstance().init(pcanDatabase);
         TimerManager.getInstance().setGlobalPaused(false);
+
+        // 加载本机 J1939 身份（SA/NAME），无保存值时用默认身份
+        android.content.SharedPreferences j1939AddrPrefs =
+                getSharedPreferences(J1939_ADDR_PREFS, MODE_PRIVATE);
+        addressManager.setIdentity(
+                j1939AddrPrefs.getInt("sa", com.smalleryuan.pcan.j1939.AddressManager.DEFAULT_MY_SA),
+                j1939AddrPrefs.getLong("name", com.smalleryuan.pcan.j1939.AddressManager.DEFAULT_MY_NAME));
 
         initSidebar();
         initDebugPage();
@@ -920,6 +943,130 @@ public class MainActivity extends AppCompatActivity {
 
         logManagerController = new com.smalleryuan.pcan.ui.LogManagerController(this, dbHelper, dbExecutor, queryExecutor, uiHandler, functionPage);
         logManagerController.bind();
+
+        // J1939 网络管理面板
+        j1939NetworkContent = functionPage.findViewById(R.id.j1939_network_content);
+        etJ1939Sa = functionPage.findViewById(R.id.et_j1939_sa);
+        etJ1939Name = functionPage.findViewById(R.id.et_j1939_name);
+        tvJ1939Devices = functionPage.findViewById(R.id.tv_j1939_devices);
+        Button btnJ1939Network = functionPage.findViewById(R.id.btn_j1939_network);
+        Button btnJ1939Claim = functionPage.findViewById(R.id.btn_j1939_claim);
+        Button btnJ1939Request = functionPage.findViewById(R.id.btn_j1939_request);
+        btnJ1939Network.setOnClickListener(v -> {
+            boolean show = j1939NetworkContent.getVisibility() != View.VISIBLE;
+            j1939NetworkContent.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) {
+                loadJ1939IdentityInputs();
+                refreshJ1939DeviceList();
+            }
+        });
+        btnJ1939Claim.setOnClickListener(v -> onJ1939ClaimClicked());
+        btnJ1939Request.setOnClickListener(v -> onJ1939RequestClicked());
+    }
+
+    private void loadJ1939IdentityInputs() {
+        etJ1939Sa.setText(String.format("0x%02X", addressManager.getMySa()));
+        etJ1939Name.setText(String.format("%016X", addressManager.getMyName()));
+    }
+
+    private static int parseHexInt(String s) {
+        s = s.trim();
+        if (s.startsWith("0x") || s.startsWith("0X")) s = s.substring(2);
+        return Integer.parseInt(s, 16);
+    }
+
+    private static long parseHexLong(String s) {
+        s = s.trim();
+        if (s.startsWith("0x") || s.startsWith("0X")) s = s.substring(2);
+        return Long.parseLong(s, 16);
+    }
+
+    /** 声明地址：校验输入 → 保存身份 → 立即广播 Address Claimed */
+    private void onJ1939ClaimClicked() {
+        int sa;
+        long name;
+        try {
+            sa = parseHexInt(etJ1939Sa.getText().toString());
+        } catch (Exception e) {
+            Toast.makeText(this, "SA 格式错误（16进制）", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (sa < 0 || sa > 253) {
+            Toast.makeText(this, "SA 需在 0x00~0xFD", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            name = parseHexLong(etJ1939Name.getText().toString());
+        } catch (Exception e) {
+            Toast.makeText(this, "NAME 格式错误（16位HEX）", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (name == 0 || name == -1L) {
+            Toast.makeText(this, "NAME 非法（0 与全F 为保留值）", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        addressManager.setIdentity(sa, name);
+        getSharedPreferences(J1939_ADDR_PREFS, MODE_PRIVATE).edit()
+                .putInt("sa", sa).putLong("name", name).apply();
+        writeJ1939Frames(addressManager.buildClaimFrames(), 0);
+        Toast.makeText(this, String.format("已声明 SA=0x%02X", sa), Toast.LENGTH_SHORT).show();
+        loadJ1939IdentityInputs();
+        refreshJ1939DeviceList();
+    }
+
+    /** 请求全网声明：向广播地址发送 Request(Address Claimed)，各节点将随机延时回应 */
+    private void onJ1939RequestClicked() {
+        List<CANFrame> frames = com.smalleryuan.pcan.j1939.J1939Encoder.buildRequestFrames(
+                com.smalleryuan.pcan.j1939.AddressManager.CLAIM_PRIORITY,
+                com.smalleryuan.pcan.j1939.J1939Encoder.PGN_ADDRESS_CLAIMED,
+                0xFF, addressManager.getMySa());
+        if (frames.isEmpty()) {
+            Toast.makeText(this, "请求帧生成失败", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        writeJ1939Frames(frames, 0);
+        Toast.makeText(this, "已发送全网声明请求", Toast.LENGTH_SHORT).show();
+    }
+
+    /** 经单调度线程串行写出（可延时），并通知 TX 统计 */
+    private void writeJ1939Frames(List<CANFrame> frames, long delayMs) {
+        TimerManager.getInstance().executeOnSchedulerDelayed(() -> {
+            IPCANDevice dev = PCANDeviceHolder.getInstance().getDevice();
+            if (dev == null || !dev.isOpened()) return;
+            for (CANFrame f : frames) {
+                dev.write(f);
+                TimerManager.getInstance().notifyExternalTx(f.id, f.isExtended, f.data);
+            }
+        }, delayMs);
+    }
+
+    /** 刷新在线设备列表（本机身份 + Address Claim 地址表） */
+    private void refreshJ1939DeviceList() {
+        if (tvJ1939Devices == null) return;
+        StringBuilder sb = new StringBuilder();
+        com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimedInfo me =
+                com.smalleryuan.pcan.j1939.J1939Decoder.fromNameValue(addressManager.getMyName());
+        sb.append(String.format("本机 SA:0x%02X %s%n", addressManager.getMySa(), me.toText()));
+        java.util.Map<Integer, com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable.Entry> claims =
+                com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable.getInstance().getClaims();
+        if (claims.isEmpty()) {
+            sb.append("（暂无其他设备声明）");
+        } else {
+            java.util.Map<Integer, com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable.Entry> sorted =
+                    new java.util.TreeMap<>(claims);
+            java.text.SimpleDateFormat fmt =
+                    new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault());
+            for (java.util.Map.Entry<Integer, com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable.Entry> e : sorted.entrySet()) {
+                com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimedInfo info =
+                        com.smalleryuan.pcan.j1939.J1939Decoder.fromNameValue(e.getValue().name);
+                int sa = e.getKey();
+                String saName = com.smalleryuan.pcan.j1939.J1939Decoder.saName(sa);
+                sb.append(String.format("SA:0x%02X %s %s [%s]%n", sa,
+                        saName.isEmpty() ? "" : saName, info.toText(),
+                        fmt.format(new java.util.Date(e.getValue().timestampMs))));
+            }
+        }
+        tvJ1939Devices.setText(sb.toString());
     }
 
     private void togglePcanPower() {
@@ -1643,16 +1790,33 @@ public class MainActivity extends AppCompatActivity {
         // 写入非合并模式环形缓冲
         liveBuffer.add(entity);
 
-        // J1939 TP 多包重组（BAM + RTS/CTS 点对点）：完成的合成消息仅入展示缓冲，不写数据库
+        // J1939 处理（勾选J1939时对RX扩展帧生效）：地址表记录 + 本机网络管理 + TP 重组
         if (showJ1939 && fExt && safeData.length > 0) {
-            // Address Claimed（PGN 0xEE00，PF=0xEE）：自动记录 SA → NAME 地址表
-            if (((fId >>> 16) & 0xFF) == 0xEE && fDlc >= 8) {
+            com.smalleryuan.pcan.j1939.J1939Decoder.Info jInfo =
+                    com.smalleryuan.pcan.j1939.J1939Decoder.decode(fId);
+            // Address Claimed（PGN 0xEE00）：自动记录 SA → NAME 地址表，并做本机冲突处理
+            if (jInfo.pgn == 0xEE00 && fDlc >= 8) {
                 com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimedInfo claim =
                         com.smalleryuan.pcan.j1939.J1939Decoder.decodeAddressClaimed(safeData, fDlc);
                 if (claim != null) {
                     com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable.getInstance()
-                            .put(com.smalleryuan.pcan.j1939.J1939Decoder.decode(fId).sa,
-                                    claim.name, nowMs);
+                            .put(jInfo.sa, claim.name, nowMs);
+                    // 地址冲突（SA 与本机相同且 NAME 不同）：对端 NAME 更小（优先级高）时
+                    // 本机自动换 128~247 段空闲地址并重新声明
+                    List<CANFrame> newClaim = addressManager.handleClaim(jInfo.sa, claim.name, nowMs);
+                    if (newClaim != null) {
+                        writeJ1939Frames(newClaim, j1939Random.nextInt(
+                                com.smalleryuan.pcan.j1939.AddressManager.RESPONSE_DELAY_MAX_MS));
+                    }
+                }
+            } else if (jInfo.pgn == 0xEA00 && fDlc >= 3) {
+                // Request（PGN 0xEA00）：请求 Address Claimed 且目标为本机/全网 →
+                // 随机 0~150ms 延时后广播本机声明（J1939-21）
+                int reqPgn = (safeData[0] & 0xFF) | (safeData[1] & 0xFF) << 8 | (safeData[2] & 0xFF) << 16;
+                List<CANFrame> claimResp = addressManager.handleRequest(jInfo.pduSpecific, reqPgn);
+                if (claimResp != null) {
+                    writeJ1939Frames(claimResp, j1939Random.nextInt(
+                            com.smalleryuan.pcan.j1939.AddressManager.RESPONSE_DELAY_MAX_MS));
                 }
             }
             com.smalleryuan.pcan.j1939.J1939Decoder.Completed tpDone =

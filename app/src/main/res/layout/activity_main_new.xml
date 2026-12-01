@@ -707,6 +707,157 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- J1939 网络管理入口 -->
+        <LinearLayout
+            android:id="@+id/ll_j1939_network"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="12dp">
+
+            <Button
+                android:id="@+id/btn_j1939_network"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="J1939 网络管理"
+                android:textSize="14sp"
+                android:textColor="#ffffff"
+                android:background="@drawable/bg_btn_blue_selector"/>
+
+            <!-- J1939 网络管理展开内容 -->
+            <LinearLayout
+                android:id="@+id/j1939_network_content"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="12dp"
+                android:visibility="gone">
+
+                <!-- 本机身份 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_card"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="本机身份（SA + 64位NAME）"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary"/>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="SA:"
+                            android:textSize="12sp"
+                            android:textColor="@color/text_secondary"/>
+
+                        <EditText
+                            android:id="@+id/et_j1939_sa"
+                            android:layout_width="64dp"
+                            android:layout_height="32dp"
+                            android:layout_marginStart="4dp"
+                            android:textSize="12sp"
+                            android:background="@drawable/bg_edit_text"
+                            android:paddingHorizontal="6dp"
+                            android:inputType="text"
+                            android:hint="0x50"/>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="NAME:"
+                            android:textSize="12sp"
+                            android:textColor="@color/text_secondary"
+                            android:layout_marginStart="8dp"/>
+
+                        <EditText
+                            android:id="@+id/et_j1939_name"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:layout_marginStart="4dp"
+                            android:textSize="12sp"
+                            android:background="@drawable/bg_edit_text"
+                            android:paddingHorizontal="6dp"
+                            android:inputType="text"
+                            android:hint="16位HEX"/>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:layout_marginTop="8dp">
+
+                        <Button
+                            android:id="@+id/btn_j1939_claim"
+                            android:layout_width="0dp"
+                            android:layout_height="36dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="声明地址"
+                            android:textSize="12sp"
+                            android:textColor="#ffffff"
+                            android:background="@drawable/bg_btn_green_selector"
+                            android:layout_marginEnd="6dp"/>
+
+                        <Button
+                            android:id="@+id/btn_j1939_request"
+                            android:layout_width="0dp"
+                            android:layout_height="36dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="请求全网声明"
+                            android:textSize="12sp"
+                            android:textColor="#ffffff"
+                            android:background="@drawable/bg_btn_blue_selector"/>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 在线设备列表 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_card"
+                    android:padding="12dp"
+                    android:layout_marginTop="12dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="在线设备（Address Claim）"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary"/>
+
+                    <TextView
+                        android:id="@+id/tv_j1939_devices"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textSize="11sp"
+                        android:textColor="@color/text_primary"
+                        android:fontFamily="monospace"
+                        android:text="（暂无设备声明）"/>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
     </LinearLayout>
 
     <!-- 底部导航 -->

@@ -104,8 +104,10 @@ public class J1939EncoderTest {
         // PGN 非法
         assertTrue(J1939Encoder.buildRequestFrames(6, 0, 0x01, 0xF0).isEmpty());
         assertTrue(J1939Encoder.buildRequestFrames(6, 0x20000, 0x01, 0xF0).isEmpty());
-        // DA 必填：广播 FF 或 0 拒绝
-        assertTrue(J1939Encoder.buildRequestFrames(6, 0xFEEC, 0xFF, 0xF0).isEmpty());
+        // DA 必填：0 拒绝；广播 FF 为合法的全网请求（J1939-21）
+        List<CANFrame> globalReq = J1939Encoder.buildRequestFrames(6, 0xFEEC, 0xFF, 0xF0);
+        assertEquals(1, globalReq.size());
+        assertEquals(0x18EAFFF0, globalReq.get(0).id); // P=6 PF=0xEA DA=0xFF SA=0xF0
         assertTrue(J1939Encoder.buildRequestFrames(6, 0xFEEC, 0x00, 0xF0).isEmpty());
     }
 

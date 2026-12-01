@@ -110,13 +110,13 @@ public final class J1939Encoder {
     }
 
     /**
-     * 构造 Request PGN 请求帧（PGN 0xEA00，PDU1 点对点）。
-     * 数据 = 被请求 PGN（3字节小端）+ 0xFF×5；目标地址 DA 必须有效（非广播）。
+     * 构造 Request PGN 请求帧（PGN 0xEA00，PDU1 点对点或全网广播）。
+     * 数据 = 被请求 PGN（3字节小端）+ 0xFF×5；DA=0xFF 表示全网请求（J1939-21）。
      */
     public static List<CANFrame> buildRequestFrames(int priority, int requestedPgn, int da, int sa) {
         List<CANFrame> out = new ArrayList<>();
         if (requestedPgn <= 0 || requestedPgn > 0x1FFFF) return out;
-        if (da <= 0 || da >= 0xFF) return out;
+        if (da <= 0) return out;
         byte[] payload = new byte[8];
         Arrays.fill(payload, (byte) 0xFF);
         payload[0] = (byte) (requestedPgn & 0xFF);

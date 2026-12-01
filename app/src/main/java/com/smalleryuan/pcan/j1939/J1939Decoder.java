@@ -225,6 +225,11 @@ public final class J1939Decoder {
         for (int i = 7; i >= 0; i--) {
             v = (v << 8) | (data[i] & 0xFFL);
         }
+        return fromNameValue(v);
+    }
+
+    /** NAME 64 位原始值 → 分字段解码（供地址表展示用） */
+    public static AddressClaimedInfo fromNameValue(long v) {
         int identity = (int) (v & 0x1FFFFF);
         int mfg = (int) ((v >>> 21) & 0x7FF);
         int funcInst = (int) ((v >>> 32) & 0x7);
@@ -258,7 +263,7 @@ public final class J1939Decoder {
 
         private final Map<Integer, Entry> claims = new HashMap<>();
 
-        private AddressClaimTable() {
+        AddressClaimTable() {
         }
 
         public static AddressClaimTable getInstance() {

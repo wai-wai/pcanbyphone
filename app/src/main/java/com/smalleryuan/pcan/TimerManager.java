@@ -89,6 +89,11 @@ public class TimerManager {
         scheduler.execute(r);
     }
 
+    /** 在单调度线程延迟执行（毫秒），用于 J1939 协议响应的随机延时（如 Address Claim 应答） */
+    public void executeOnSchedulerDelayed(Runnable r, long delayMs) {
+        scheduler.schedule(r, Math.max(0, delayMs), TimeUnit.MILLISECONDS);
+    }
+
     public void updateConfig(int slotIndex, FrameConfig config) {
         configs.put(slotIndex, config);
     }
