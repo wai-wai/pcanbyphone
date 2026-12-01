@@ -101,7 +101,7 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 
 ## 后续规划（版本序列）
 
-- **v1.6.x（进行中）**：USBCAN-II（周立功）驱动接入——协议逆向已完成并实证闭环（libusbcan.so 静态逆向 + Windows USBPcap 抓包 + ZCANPro 双通道实发交叉验证，见 tools/usbcan_ii_protocol.md）；驱动骨架已落地：device/ZlgCanUsbcanII（四 bulk 端点 0x01/0x81/0x02/0x82，init 序列 波特率→滤波→查询链→StartCAN，与 PCANUSB 同构实现 IPCANDevice，上层零改动）+ ZlgFrameCodec（19B 帧编解码）+ ZlgCommands（命令包构造）纯逻辑类，21 项单测期望值全部对照抓包实证字节；骨架期仅通道 0，双通道/设备选择器接入/真机验证待后续迭代
+- **v1.6.x（进行中）**：USBCAN-II（周立功）驱动接入——协议逆向已完成并实证闭环（libusbcan.so 静态逆向 + Windows USBPcap 抓包 + ZCANPro 双通道实发交叉验证，见 tools/usbcan_ii_protocol.md）；驱动骨架已落地：device/ZlgCanUsbcanII（四 bulk 端点 0x01/0x81/0x02/0x82，init 序列 波特率→滤波→查询链→StartCAN，与 PCANUSB 同构实现 IPCANDevice，上层零改动）+ ZlgFrameCodec（19B 帧编解码）+ ZlgCommands（命令包构造）纯逻辑类，21 项单测期望值全部对照抓包实证字节；设备选择器已接入双类型（按 VID/PID 分类 PCAN-USB / USBCAN-II，选择结果存 holder 类型标记，getOrCreateDevice 按类型创建驱动实例，切换类型自动释放旧实例）；骨架期仅通道 0，真机验证/双通道待后续迭代
 - **技术债（随版本渐进）**：MainActivity（~1470 行）已拆分 FilterPanelController（v1.4.9）、FunctionPanelController（功能页三面板 + ScrollView 滚动修复）、MonitorRxController（RX 数据编排主链）；根包已按 device/ui/data 归位（device: 驱动与定时发送 9 类，data: 存储 3 类，ui: 界面 6 类，测试同步移位）
 - **暂缓**：CAN FD（受经典 CAN 硬件限制，待有 FD 硬件启动）
 - ~~j1939.dbc 导入实测~~（已完成，2026-12）：1.9MB 真实 J1939 全量 DBC（547 报文定义）解析验证通过——544 报文/3809 信号/1858 VAL_ 值表/3618 信号注释/453 报文注释/11 MUX 报文全部正确解析，桌面 JVM 耗时 127ms；dlc=0 Vector 伪报文正确跳过，SG_MUL_VAL_/BA_ 安全忽略；模拟器实测 UI 导入与 EEC1 端到端信号解码（注释+物理值+值表文字）均正常，无需代码修改

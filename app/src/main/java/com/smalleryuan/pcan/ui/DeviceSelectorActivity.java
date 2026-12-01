@@ -1,6 +1,7 @@
 package com.smalleryuan.pcan.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.hardware.usb.UsbDevice;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,6 +18,7 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import com.smalleryuan.pcan.device.IPCANDevice;
 import com.smalleryuan.pcan.device.PCANUSB;
@@ -33,8 +35,10 @@ public class DeviceSelectorActivity extends Activity {
     private static final String TAG = "DeviceSelector";
 
     private IPCANDevice pcan;
-    private List<UsbDevice> devices = new ArrayList<>();
+    // 设备条目：Object[]{UsbDevice, type}（type 见 PCANDeviceHolder.TYPE_*）
+    private List<Object[]> devices = new ArrayList<>();
     private Handler handler = new Handler(Looper.getMainLooper());
+    private android.hardware.usb.UsbManager usbManager;
 
     private Spinner spnDevices;
     private Spinner spnBaudrate;
@@ -62,6 +66,7 @@ public class DeviceSelectorActivity extends Activity {
         // 使用全局单例，避免自己创建 PCANUSB 实例导致 USB fd 泄漏
         PCANDeviceHolder.getInstance().init(getApplicationContext());
         pcan = PCANDeviceHolder.getInstance().getOrCreateDevice();
+        usbManager = (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
 
         spnDevices = findViewById(R.id.spn_devices);
         spnBaudrate = findViewById(R.id.spn_baudrate);
@@ -90,15 +95,31 @@ public class DeviceSelectorActivity extends Activity {
     }
 
     private void refreshDevices() {
-        devices = pcan.listDevices();
+        // 双类型设备枚举：直接扫 UsbManager 全量设备按 VID/PID 分类
+        //（不依赖单一驱动实例的 listDevices，避免为枚举创建两个驱动对象）
+        devices.clear();
         List<String> deviceNames = new ArrayList<>();
+
+        if (usbManager == null) {
+            deviceNames.add("USB 服务不可用");
+        } else {
+            HashMap<String, UsbDevice> m = usbManager.getDeviceList();
+            if (m != null) {
+                for (UsbDevice dev : m.values()) {
+                    int type = PCANDeviceHolder.detectType(dev);
+                    if (type == PCANDeviceHolder.TYPE_UNKNOWN) continue;
+                    devices.add(new Object[]{dev, type});
+                }
+            }
+        }
 
         if (devices.isEmpty()) {
             deviceNames.add("未找到PCAN设备");
         } else {
-            for (UsbDevice dev : devices) {
-                // 简短显示：VID:PID
-                String name = String.format("PCAN USB (0x%04X:0x%04X)",
+            for (Object[] e : devices) {
+                UsbDevice dev = (UsbDevice) e[0];
+                String name = String.format("%s (0x%04X:0x%04X)",
+                        PCANDeviceHolder.typeLabel((int) e[1]),
                         dev.getVendorId(), dev.getProductId());
                 deviceNames.add(name);
             }
@@ -123,7 +144,9 @@ public class DeviceSelectorActivity extends Activity {
 
         int devIdx = spnDevices.getSelectedItemPosition();
         int baudIdx = spnBaudrate.getSelectedItemPosition();
-        final UsbDevice dev = devices.get(devIdx);
+        final Object[] entry = devices.get(devIdx);
+        final UsbDevice dev = (UsbDevice) entry[0];
+        final int deviceType = (int) entry[1];
         final int baudRateHz = BAUD_RATES[baudIdx];
 
         tvStatus.setText("正在连接...");
@@ -143,7 +166,10 @@ public class DeviceSelectorActivity extends Activity {
                     }
                 }
 
-                // 将选择结果存入全局 holder，由 MainActivity 负责实际 open
+                // 将选择结果存入全局 holder，由 MainActivity 负责实际 open；
+                // resetIfTypeChanged 丢弃旧类型驱动实例（释放 USB fd），MainActivity
+                // 的 getOrCreateDevice 会按新类型重建
+                PCANDeviceHolder.getInstance().resetIfTypeChanged(deviceType);
                 PCANDeviceHolder.getInstance().setSelectedDevice(dev);
                 PCANDeviceHolder.getInstance().setSelectedBaudrate(baudRateHz);
 
