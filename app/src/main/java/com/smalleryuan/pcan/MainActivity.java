@@ -100,6 +100,10 @@ public class MainActivity extends AppCompatActivity {
     private final com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler tpAssembler =
             new com.smalleryuan.pcan.j1939.J1939Decoder.TPAssembler();
 
+    // J1939 TP 发送侧流控状态机（SendActivity RTS 模式发起，RX 侧喂 CTS/EOM/Abort）
+    private final com.smalleryuan.pcan.j1939.TPSender tpSender =
+            com.smalleryuan.pcan.j1939.TPSender.getInstance();
+
     // J1939 网络管理：本机身份（SA/NAME）+ 地址请求应答 + 地址冲突处理
     private final com.smalleryuan.pcan.j1939.AddressManager addressManager =
             com.smalleryuan.pcan.j1939.AddressManager.getInstance();
@@ -223,6 +227,11 @@ public class MainActivity extends AppCompatActivity {
             }
             updateCounters();
             updateIndicators();
+            // TP 发送侧超时检查（WAIT_CTS 重发 RTS / WAIT_EOM 无应答标记）
+            List<CANFrame> timeoutFrames = tpSender.checkTimeout(System.currentTimeMillis());
+            if (timeoutFrames != null && !timeoutFrames.isEmpty()) {
+                writeJ1939Frames(timeoutFrames, 0);
+            }
             // 功能页 J1939 面板展开时刷新在线设备列表
             if (functionPage != null && functionPage.getVisibility() == View.VISIBLE
                     && j1939NetworkContent != null
@@ -1821,6 +1830,13 @@ public class MainActivity extends AppCompatActivity {
             }
             com.smalleryuan.pcan.j1939.J1939Decoder.Completed tpDone =
                     tpAssembler.feed(fId, safeData, fDlc, nowMs);
+            // TP.CM 流控（CTS/EOM/Abort）同时驱动发送侧状态机（SendActivity RTS 会话）
+            if (jInfo.pgn == com.smalleryuan.pcan.j1939.J1939Encoder.PGN_TP_CM) {
+                List<CANFrame> senderOut = tpSender.feed(fId, safeData, fDlc, nowMs);
+                if (senderOut != null && !senderOut.isEmpty()) {
+                    writeJ1939Frames(senderOut, 0);
+                }
+            }
             // RTS 会话自动应答（CTS/EOM）：切到单调度线程串行写出
             java.util.List<CANFrame> tpResp = tpAssembler.drainResponses();
             if (!tpResp.isEmpty()) {

@@ -98,6 +98,11 @@ public final class J1939Encoder {
         cm[7] = (byte) ((pgn >>> 16) & 0xFF);
     }
 
+    /** 供 TPSender 构造 RTS/重发 RTS 帧（包内可见） */
+    static void fillCmForSender(byte[] cm, int total, int packets, int pgn) {
+        fillCm(cm, total, packets, pgn);
+    }
+
     private static void appendDtFrames(List<CANFrame> out, int priority, int pgn, int da, int sa,
                                        byte[] payload, int packets) {
         for (int i = 0; i < packets; i++) {

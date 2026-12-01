@@ -336,6 +336,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         executor.shutdownNow();
         j1939Task = null;
         j1939Scheduler.shutdownNow();
+        com.smalleryuan.pcan.j1939.TPSender.getInstance().setListener(null);
         super.onDestroy();
     }
 
@@ -357,6 +358,31 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         cbJ1939Request = findViewById(R.id.j1939_request);
         cbJ1939Rts = findViewById(R.id.j1939_rts);
         ImageButton btnSend = findViewById(R.id.j1939_send);
+
+        // TP 发送侧流控状态回调：等待CTS / 传输中 / 完成 / 失败（RX 由 MainActivity 喂入）
+        com.smalleryuan.pcan.j1939.TPSender.getInstance().setListener((state, message) -> {
+            if (isFinishing() || isDestroyed()) return;
+            uiHandler.post(() -> {
+                if (tvJ1939Status == null || isFinishing() || isDestroyed()) return;
+                int color;
+                switch (state) {
+                    case DONE:
+                        color = getColor(R.color.green);
+                        break;
+                    case FAILED:
+                        color = getColor(R.color.red);
+                        break;
+                    case WAIT_CTS:
+                    case WAIT_EOM:
+                        color = getColor(R.color.orange);
+                        break;
+                    default:
+                        color = getColor(R.color.gray);
+                }
+                tvJ1939Status.setText(message);
+                tvJ1939Status.setTextColor(color);
+            });
+        });
 
         SharedPreferences sp = getSharedPreferences("j1939_send", MODE_PRIVATE);
         etJ1939Pgn.setText(sp.getString("pgn", "FECA"));
@@ -545,6 +571,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         }
 
         final List<CANFrame> frames;
+        boolean rtsFlow = false;
         if (requestMode) {
             // 请求模式：发送 Request PGN(0xEA00) 点对点请求帧，DA 必填
             frames = J1939Encoder.buildRequestFrames(p, pgn, da, sa);
@@ -553,11 +580,23 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
                 return;
             }
         } else if (rtsMode && payload.length > 8) {
-            // RTS/CTS 点对点多包：>8 字节走 TP.CM(RTS) + TP.DT，DA 必填
-            frames = J1939Encoder.buildRtsFrames(p, pgn, da, sa, payload);
-            if (frames.isEmpty()) {
-                Toast.makeText(this, "RTS/CTS 需指定目标地址 DA（01~FE）", Toast.LENGTH_SHORT).show();
-                return;
+            if (manual) {
+                // 手动发送：RTS/CTS 完整流控（CTS 分段授权 → DT → EOM），DA 必填
+                List<CANFrame> rts = com.smalleryuan.pcan.j1939.TPSender.getInstance()
+                        .start(p, pgn, da, sa, payload, System.currentTimeMillis());
+                if (rts.isEmpty()) {
+                    Toast.makeText(this, "RTS/CTS 需指定目标地址 DA（01~FE）", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                frames = rts;
+                rtsFlow = true;
+            } else {
+                // 定时发送回落：一次性发 RTS + 全部 DT（不等待 CTS）
+                frames = J1939Encoder.buildRtsFrames(p, pgn, da, sa, payload);
+                if (frames.isEmpty()) {
+                    Toast.makeText(this, "RTS/CTS 需指定目标地址 DA（01~FE）", Toast.LENGTH_SHORT).show();
+                    return;
+                }
             }
         } else {
             if (payload.length == 0 || payload.length > J1939Encoder.BAM_MAX_PAYLOAD) {
@@ -573,6 +612,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
 
         final boolean fRequest = requestMode;
         final boolean fRts = rtsMode;
+        final boolean fRtsFlow = rtsFlow;
         final int msgCanId = frames.get(0).id;
         // 单帧取实际帧数据（请求/RTS 宣告帧数据），BAM/RTS 多帧取完整载荷
         final byte[] txPayload = frames.size() == 1 ? frames.get(0).data : payload;
@@ -604,6 +644,10 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
                 msg = fRts ? "已发送RTS (" + j1939SendCount + ") " + frames.size() + "帧"
                         : "已发送 (" + j1939SendCount + ") BAM" + frames.size() + "帧";
                 color = getColor(R.color.green);
+            } else if (fRtsFlow) {
+                // RTS 已发出，后续状态由 TPSender.Listener 驱动（等待CTS/传输中/完成/失败）
+                msg = "已发送RTS (" + j1939SendCount + ") 等待CTS";
+                color = getColor(R.color.orange);
             } else {
                 msg = fRequest ? "已发送请求 (" + j1939SendCount + ") 等待ACK"
                         : fRts ? "已发送RTS (" + j1939SendCount + ") " + frames.size() + "帧"
@@ -656,6 +700,10 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
         } catch (Exception ignored) {
         }
         final int itv = Math.max(interval, 50);
+        if (cbJ1939Rts != null && cbJ1939Rts.isChecked()
+                && !cbJ1939Request.isChecked()) {
+            Toast.makeText(this, "RTS 流控仅支持手动发送，定时发送不等待 CTS", Toast.LENGTH_LONG).show();
+        }
         j1939Task = j1939Scheduler.scheduleAtFixedRate(() -> sendJ1939Payload(false), 0, itv, TimeUnit.MILLISECONDS);
         tvJ1939Status.setText("发送中");
         tvJ1939Status.setTextColor(getColor(R.color.green));
