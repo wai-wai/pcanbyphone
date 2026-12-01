@@ -8,6 +8,8 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.Map;
+
 public class DbcParserTest {
 
     private static final String SAMPLE_DBC =
@@ -280,5 +282,78 @@ public class DbcParserTest {
         String[] names = file.find(100).signals.keySet().toArray(new String[0]);
         assertEquals("MuxSelect", names[0]);
         assertEquals("Timestamp", names[names.length - 1]);
+    }
+
+    // ---------------- CM_ 注释 / VAL_TABLE_ / dlc=0 占位（j1939.dbc 摘录） ----------------
+
+    private static String loadSample() throws Exception {
+        try (java.io.InputStream in = DbcParserTest.class
+                .getResourceAsStream("/sample_j1939_excerpt.dbc")) {
+            java.util.Scanner sc = new java.util.Scanner(in, java.nio.charset.StandardCharsets.UTF_8)
+                    .useDelimiter("\\A");
+            return sc.hasNext() ? sc.next() : "";
+        }
+    }
+
+    private static DbcParser.DbcFile parseSample() throws Exception {
+        return DbcParser.parse(loadSample());
+    }
+
+    @Test
+    public void placeholderDlcZeroSkipped() throws Exception {
+        DbcParser.DbcFile file = parseSample();
+        // VECTOR__INDEPENDENT_SIG_MSG（dlc=0）跳过，不产生 id=0 假报文
+        assertEquals(2, file.messages.size());
+        assertNull(file.find(0));
+        assertNotNull(file.find((int) (2365480958L & 0x1FFFFFFFL)));
+    }
+
+    @Test
+    public void messageCommentSingleAndMultiLine() throws Exception {
+        DbcParser.DbcFile file = parseSample();
+        DbcParser.DbcMessage gpm13 = file.find((int) (2365480958L & 0x1FFFFFFFL));
+        assertTrue(gpm13.comment.contains("vehicle's acceleration"));
+        assertTrue(gpm13.comment.contains("vertical axes"));
+        assertFalse(gpm13.comment.contains(";"));
+        assertFalse(gpm13.comment.contains("\n"));
+    }
+
+    @Test
+    public void signalCommentMultiLineJoined() throws Exception {
+        DbcParser.DbcFile file = parseSample();
+        DbcParser.DbcSignal speed = file.find((int) (2365480958L & 0x1FFFFFFFL)).signals.get("EngineSpeed");
+        assertEquals("Actual engine speed which is calculated over a minimum crankshaft angle "
+                + "of 720 degrees divided by the number of cylinders.", speed.comment);
+    }
+
+    @Test
+    public void escapedQuoteUnescapedInComment() throws Exception {
+        DbcParser.DbcFile file = parseSample();
+        DbcParser.DbcSignal sig = file.find((int) (2561212158L & 0x1FFFFFFFL)).signals.get("TextDisplayIndex");
+        assertTrue(sig.comment.contains("\"Text Display Instructions\""));
+        assertFalse(sig.comment.contains("\\\""));
+    }
+
+    @Test
+    public void commentBlockSwallowingKeywordLines() throws Exception {
+        DbcParser.DbcFile file = parseSample();
+        // 多行注释内部含 "BO_ 999999999 FAKE: ..." 行，不得被误解析为报文
+        assertNull(file.find((int) (999999999L & 0x1FFFFFFFL)));
+        assertEquals(2, file.messages.size());
+        DbcParser.DbcMessage tdi1 = file.find((int) (2561212158L & 0x1FFFFFFFL));
+        assertTrue(tdi1.comment.contains("looks like a keyword"));
+        assertTrue(tdi1.comment.contains("FAKE"));
+    }
+
+    @Test
+    public void valTableNamedParsed() throws Exception {
+        DbcParser.DbcFile file = parseSample();
+        Map<Long, String> fmi = file.namedTables.get("FMI");
+        assertNotNull(fmi);
+        assertEquals("Not available", fmi.get(31L));
+        assertEquals("Ok  No Fault", fmi.get(0L));
+        // 信号级 VAL_ 不受影响
+        DbcParser.DbcSignal torque = file.find((int) (2365480958L & 0x1FFFFFFFL)).signals.get("EngineTorqueMode");
+        assertEquals("Remote accelerator", torque.valueTable.get(11L));
     }
 }

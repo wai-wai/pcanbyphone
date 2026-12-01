@@ -258,7 +258,8 @@ public class BitMapDialog extends Dialog {
         }
         tvDbc.setVisibility(View.VISIBLE);
         String text = com.smalleryuan.pcan.dbc.DbcParser.decodeMessage(msg, data, dlc, 8);
-        tvDbc.setText("DBC[" + msg.name + "]:\n" + text);
+        String comment = msg.comment == null ? "" : msg.comment.trim();
+        tvDbc.setText("DBC[" + msg.name + "]" + (comment.isEmpty() ? ":\n" : " " + comment + ":\n") + text);
     }
 
     /**

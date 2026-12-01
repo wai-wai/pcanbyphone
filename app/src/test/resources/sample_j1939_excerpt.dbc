@@ -1,0 +1,38 @@
+VERSION ""
+
+NS_ :
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	VAL_TABLE_
+
+BS_:
+
+BU_: Vector__XXX
+
+BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX
+
+BO_ 2365480958 GPM13: 8 Vector__XXX
+ SG_ EngineTorqueMode : 0|4@1+ (1,0) [0|15] "" Vector__XXX
+ SG_ VehicleSpeed : 48|16@1+ (0.00390625,0) [0|250.996] "km/hr" Vector__XXX
+ SG_ PercentLoadAtCurrentSpeed : 40|8@1+ (1,0) [0|125] "%" Vector__XXX
+ SG_ EngineSpeed : 24|16@1+ (0.125,0) [0|8031.88] "rpm" Vector__XXX
+
+BO_ 2561212158 TDI1: 8 Vector__XXX
+ SG_ TextDisplayIndex : 16|8@1+ (1,0) [0|255] "" Vector__XXX
+
+VAL_TABLE_ FMI 31 "Not available" 19 "Received network data in error" 0 "Ok  No Fault" ;
+
+VAL_ 2365480958 EngineTorqueMode 15 "Not available" 11 "Remote accelerator" 9 "High speed governor" ;
+VAL_ 2365480958 EngineSpeed 31 "Not available" 0 "Ok  No Fault" ;
+
+CM_ BO_ 3221225472 "This is a message for not used signals, created by Vector CANdb++ DBC OLE DB Provider.";
+CM_ BO_ 2365480958 "The acceleration sensor message shall provide a measurement of the vehicle's acceleration in the lateral, longitudinal,
+and vertical axes.";
+CM_ SG_ 2365480958 EngineSpeed "Actual engine speed which is calculated over a minimum crankshaft angle of 720 degrees divided by
+the number of cylinders.";
+CM_ SG_ 2561212158 TextDisplayIndex "Used for overwriting consecutive bytes of a displayed string when byte 1 \"Text Display Instructions\" state is set for";
+CM_ BO_ 2561212158 "multi line comment with a continuation line that looks like a keyword
+BO_ 999999999 FAKE: 8 Vector__XXX";

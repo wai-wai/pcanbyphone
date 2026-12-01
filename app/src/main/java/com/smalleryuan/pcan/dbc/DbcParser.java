@@ -10,8 +10,9 @@ import java.util.Map;
  * 极简 DBC 文件解析器：提取 BO_（报文）、SG_（信号）与 VAL_（值表）定义，
  * 支持大端（Motorola）/小端（Intel）、有符号、factor/offset 物理值换算、
  * MUX 多路复用（multiplexor M + 分组信号 mN，解码时按指示器当前值选择信号组）、
- * VAL_ 枚举值表（解码文本追加可读文字）。
- * 不支持 SG_MUL_VAL_ 扩展多路复用、属性等高级特性。
+ * VAL_ 枚举值表（解码文本追加可读文字）、VAL_TABLE_ 命名值表、
+ * CM_ 消息/信号注释（多行与 \" 转义安全）。
+ * 不支持 SG_MUL_VAL_ 扩展多路复用、BA_ 属性等高级特性。
  */
 public final class DbcParser {
 
@@ -31,6 +32,8 @@ public final class DbcParser {
         public final int muxGroup;
         /** VAL_ 值表：原始值 → 可读文字 */
         public final Map<Long, String> valueTable = new LinkedHashMap<>();
+        /** CM_ SG_ 信号注释（无则空串） */
+        public String comment = "";
 
         DbcSignal(String name, int startBit, int length, boolean littleEndian,
                   boolean signed, double factor, double offset, String unit,
@@ -59,6 +62,8 @@ public final class DbcParser {
         public final boolean extended;
         public final String name;
         public final int dlc;
+        /** CM_ BO_ 消息注释（无则空串） */
+        public String comment = "";
         public final Map<String, DbcSignal> signals = new LinkedHashMap<>();
 
         DbcMessage(int id, boolean extended, String name, int dlc) {
@@ -72,6 +77,8 @@ public final class DbcParser {
     /** 解析结果 */
     public static final class DbcFile {
         public final Map<Integer, DbcMessage> messages = new LinkedHashMap<>();
+        /** VAL_TABLE_ 命名值表：表名 → (原始值 → 文字) */
+        public final Map<String, Map<Long, String>> namedTables = new LinkedHashMap<>();
         public String fileName = "";
 
         public DbcMessage find(int frameId) {
@@ -83,25 +90,132 @@ public final class DbcParser {
     }
 
     /**
-     * 解析 DBC 文本内容。处理 BO_/SG_/VAL_ 行，其余行忽略。
+     * 解析 DBC 文本内容。处理 BO_/SG_/VAL_/VAL_TABLE_/CM_ 行，其余行忽略。
+     * CM_ 注释支持多行与 \" 转义（Vector 风格），注释块内的文本不会误判为关键字行。
      * @return 解析结果（即使部分行失败也返回已解析内容）
      */
     public static DbcFile parse(String text) {
         DbcFile file = new DbcFile();
         if (text == null) return file;
         DbcMessage current = null;
+        // CM_ 多行注释状态：未闭合时所有行都并入注释文本
+        DbcMessage cmMsg = null;
+        DbcSignal cmSig = null;
+        StringBuilder cmText = null;
         for (String rawLine : text.split("\r?\n")) {
             String line = rawLine.trim();
             if (line.isEmpty()) continue;
+            if (cmText != null) {
+                // 注释续行：找未转义的闭引号
+                int close = findUnescapedQuote(line, 0);
+                if (close < 0) {
+                    cmText.append(' ').append(line);
+                    continue;
+                }
+                cmText.append(' ').append(line, 0, close);
+                assignComment(cmMsg, cmSig, cmText.toString());
+                cmMsg = null;
+                cmSig = null;
+                cmText = null;
+                continue;
+            }
+            if (line.startsWith("CM_")) {
+                int q1 = findUnescapedQuote(line, 3);
+                if (q1 < 0) continue;
+                String target = line.substring(3, q1).trim();  // "BO_ 123" / "SG_ 123 SigName"
+                int close = findUnescapedQuote(line, q1 + 1);
+                if (close >= 0) {
+                    assignComment(resolveMessage(file, target),
+                            resolveSignal(file, target), line.substring(q1 + 1, close));
+                } else {
+                    // 多行注释：记录归属目标，进入续行状态
+                    cmMsg = resolveMessage(file, target);
+                    cmSig = resolveSignal(file, target);
+                    cmText = new StringBuilder(line.substring(q1 + 1));
+                }
+                continue;
+            }
             if (line.startsWith("BO_ ")) {
                 current = parseBo(line, file);
             } else if (line.startsWith("SG_ ") && current != null) {
                 parseSg(line, current);
+            } else if (line.startsWith("VAL_TABLE_ ")) {
+                parseValTable(line, file);
             } else if (line.startsWith("VAL_ ")) {
                 parseVal(line, file);
             }
         }
         return file;
+    }
+
+    /** 从 from 开始找第一个未转义（非 \"）的双引号，找不到返回 -1 */
+    private static int findUnescapedQuote(String s, int from) {
+        for (int i = from; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\') { i++; continue; } // 跳过转义对（\" 或 \\）
+            if (c == '"') return i;
+        }
+        return -1;
+    }
+
+    /** 还原 Vector 转义：\" → " 、\\ → \ */
+    private static String unescapeDbc(String s) {
+        if (s.indexOf('\\') < 0) return s;
+        return s.replace("\\\"", "\"").replace("\\\\", "\\");
+    }
+
+    /** 解析 CM_ 目标头 "BO_ 123" / "SG_ 123 SigName" 为报文（无则 null） */
+    private static DbcMessage resolveMessage(DbcFile file, String target) {
+        if (!target.startsWith("BO_")) return null;
+        try {
+            String idPart = target.substring(3).trim();
+            int sp = idPart.indexOf(' ');
+            if (sp >= 0) idPart = idPart.substring(0, sp);
+            return file.messages.get((int) (Long.parseLong(idPart) & 0x1FFFFFFFL));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 解析 CM_ 目标头 "SG_ 123 SigName" 为信号（无则 null） */
+    private static DbcSignal resolveSignal(DbcFile file, String target) {
+        if (!target.startsWith("SG_")) return null;
+        try {
+            String rest = target.substring(3).trim();
+            int sp = rest.indexOf(' ');
+            if (sp < 0) return null;
+            DbcMessage msg = file.messages.get((int) (Long.parseLong(rest.substring(0, sp)) & 0x1FFFFFFFL));
+            return msg == null ? null : msg.signals.get(rest.substring(sp + 1).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static void assignComment(DbcMessage msg, DbcSignal sig, String text) {
+        String t = unescapeDbc(text).trim();
+        if (t.endsWith(";")) t = t.substring(0, t.length() - 1).trim();
+        if (sig != null) {
+            sig.comment = t;
+        } else if (msg != null) {
+            msg.comment = t;
+        }
+    }
+
+    /** VAL_TABLE_ 表名 0 "文字" ... ; → 命名值表 */
+    private static void parseValTable(String line, DbcFile file) {
+        try {
+            String body = line.substring(11).trim();
+            int sp = body.indexOf(' ');
+            if (sp <= 0) return;
+            String name = body.substring(0, sp);
+            Map<Long, String> table = new LinkedHashMap<>();
+            String tail = body.substring(sp + 1).trim();
+            if (tail.endsWith(";")) tail = tail.substring(0, tail.length() - 1).trim();
+            scanValuePairs(tail, table);
+            file.namedTables.put(name, table);
+        } catch (Exception e) {
+            // 跳过无法解析的值表
+        }
     }
 
     /** BO_ 2364540158 EEC1: 8 Vector__XXX */
@@ -117,6 +231,7 @@ public final class DbcParser {
             long rawId = Long.parseLong(head.substring(0, sp).trim());
             String name = head.substring(sp + 1).trim();
             int dlc = Integer.parseInt(rest.split("\\s+")[0]);
+            if (dlc <= 0) return null; // dlc=0 占位报文（如 VECTOR__INDEPENDENT_SIG_MSG），跳过避免产生假 ID
             boolean extended = (rawId & 0x80000000L) != 0;
             int id = (int) (rawId & 0x1FFFFFFFL);
             DbcMessage msg = new DbcMessage(id, extended, name, dlc);
@@ -221,23 +336,27 @@ public final class DbcParser {
 
             String tail = rest.substring(sp2 + 1).trim();
             if (tail.endsWith(";")) tail = tail.substring(0, tail.length() - 1).trim();
-            // 成对解析：数值 "文字"
-            int i = 0;
-            while (i < tail.length()) {
-                while (i < tail.length() && Character.isWhitespace(tail.charAt(i))) i++;
-                if (i >= tail.length()) break;
-                int vs = i;
-                while (i < tail.length() && !Character.isWhitespace(tail.charAt(i))) i++;
-                long val = Long.parseLong(tail.substring(vs, i).trim());
-                while (i < tail.length() && Character.isWhitespace(tail.charAt(i))) i++;
-                if (i >= tail.length() || tail.charAt(i) != '"') break;
-                int q2 = tail.indexOf('"', i + 1);
-                if (q2 < 0) break;
-                sig.valueTable.put(val, tail.substring(i + 1, q2));
-                i = q2 + 1;
-            }
+            scanValuePairs(tail, sig.valueTable);
         } catch (Exception e) {
             // 跳过无法解析的值表行
+        }
+    }
+
+    /** 扫描 "数值 "文字"" 配对序列，填入 out（与 parseVal/parseValTable 共用） */
+    private static void scanValuePairs(String tail, Map<Long, String> out) {
+        int i = 0;
+        while (i < tail.length()) {
+            while (i < tail.length() && Character.isWhitespace(tail.charAt(i))) i++;
+            if (i >= tail.length()) break;
+            int vs = i;
+            while (i < tail.length() && !Character.isWhitespace(tail.charAt(i))) i++;
+            long val = Long.parseLong(tail.substring(vs, i).trim());
+            while (i < tail.length() && Character.isWhitespace(tail.charAt(i))) i++;
+            if (i >= tail.length() || tail.charAt(i) != '"') break;
+            int q2 = tail.indexOf('"', i + 1);
+            if (q2 < 0) break;
+            out.put(val, tail.substring(i + 1, q2));
+            i = q2 + 1;
         }
     }
 
