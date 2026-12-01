@@ -44,14 +44,6 @@ public class PCANDeviceHolder {
         }
     }
 
-    public void setSelectedDeviceType(int type) {
-        this.selectedDeviceType = type;
-    }
-
-    public int getSelectedDeviceType() {
-        return selectedDeviceType;
-    }
-
     public static PCANDeviceHolder getInstance() {
         return INSTANCE;
     }

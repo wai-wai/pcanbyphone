@@ -389,13 +389,9 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         int w = conn.bulkTransfer(epMsgOut, pkt, pkt.length, 1000);
         if (w < 0) { Log.e(TAG, "write failed: " + w); return -1; }
 
-        // TX 响应（ep0x81）：非阻塞读一次仅作日志。响应格式仅实证"第 2 字节=接受帧数"，
-        // cmd 字节未定，不作为成功依据（bulkTransfer 成功即认为已交付设备）
-        byte[] buf = new byte[epCmdIn.getMaxPacketSize()];
-        int r = conn.bulkTransfer(epCmdIn, buf, buf.length, 20);
-        if (r > 0 && (buf[0] & 0xFF) == ZlgCommands.CMD_PREFIX) {
-            Log.d(TAG, "tx ack bytes=" + (ZlgCommands.responseLen(buf)));
-        }
+        // 注：不在此读 ep0x81 取 TX ack——该读最多阻塞 20ms，定时发送场景下
+        // 每帧损失 20% 带宽（8 通道叠加超出周期），且会吞掉状态流；TX 交付
+        // 成功与否由 bulkTransfer 返回值保证，响应留给 read 路径消费
 
         Log.d(TAG, "write: id=0x" + String.format("%08X", frame.id)
                 + " ext=" + frame.isExtended + " dlc=" + frame.dlc);

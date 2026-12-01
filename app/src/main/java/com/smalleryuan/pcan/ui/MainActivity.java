@@ -34,6 +34,7 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -449,11 +450,10 @@ public class MainActivity extends AppCompatActivity {
         deviceScanTimer.scheduleAtFixedRate(new java.util.TimerTask() {
             @Override
             public void run() {
-                // 添加 pcan null 检查，避免 NPE 导致整个 Timer 静默死亡
-                if (pcan == null) return;
+                // 双类型扫描（PCAN-USB / USBCAN-II），不依赖当前驱动实例的类型过滤
                 java.util.List<android.hardware.usb.UsbDevice> devices;
                 try {
-                    devices = pcan.listDevices();
+                    devices = scanSupportedDevices();
                 } catch (Exception e) {
                     Log.w(TAG, "listDevices error", e);
                     return;
@@ -469,6 +469,23 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         }, 0, DEVICE_SCAN_INTERVAL_MS);
+    }
+
+    /** 扫描全部支持设备（PCAN-USB + USBCAN-II，按 VID/PID 识别） */
+    private java.util.List<UsbDevice> scanSupportedDevices() {
+        java.util.List<UsbDevice> out = new ArrayList<>();
+        android.hardware.usb.UsbManager um =
+                (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
+        if (um == null) return out;
+        HashMap<String, UsbDevice> m = um.getDeviceList();
+        if (m != null) {
+            for (UsbDevice d : m.values()) {
+                if (PCANDeviceHolder.detectType(d) != PCANDeviceHolder.TYPE_UNKNOWN) {
+                    out.add(d);
+                }
+            }
+        }
+        return out;
     }
     
     private void updateDeviceStatus() {
@@ -939,7 +956,31 @@ public class MainActivity extends AppCompatActivity {
 
         executor.submit(() -> {
             try {
-                // 复用 holder 中的 PCANUSB 实例（不 new），保证 USB 资源全局唯一
+                // 选择 USB 设备（双类型：PCAN-USB / USBCAN-II）
+                UsbDevice usbDevice = preferDevice;
+                if (usbDevice == null) {
+                    List<UsbDevice> devices = scanSupportedDevices();
+                    if (!devices.isEmpty()) {
+                        usbDevice = devices.get(0);
+                    }
+                }
+
+                if (usbDevice == null) {
+                    uiHandler.post(() -> Toast.makeText(MainActivity.this,
+                            "未找到USB设备", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+
+                // 按实际设备类型确保驱动实例匹配（切换类型时释放旧实例重建）
+                int deviceType = PCANDeviceHolder.detectType(usbDevice);
+                if (deviceType == PCANDeviceHolder.TYPE_UNKNOWN) {
+                    uiHandler.post(() -> Toast.makeText(MainActivity.this,
+                            "不支持的USB设备", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                PCANDeviceHolder.getInstance().resetIfTypeChanged(deviceType);
+
+                // 复用 holder 中的驱动实例（不 new），保证 USB 资源全局唯一
                 IPCANDevice device = PCANDeviceHolder.getInstance().getOrCreateDevice();
                 if (device == null) {
                     uiHandler.post(() -> Toast.makeText(MainActivity.this,
@@ -950,21 +991,6 @@ public class MainActivity extends AppCompatActivity {
                 // 若设备已打开，先关闭以重置状态（CAN 芯片切换波特率需要重新 init）
                 if (device.isOpened()) {
                     try { device.close(); } catch (Exception ignored) {}
-                }
-
-                // 选择 USB 设备
-                UsbDevice usbDevice = preferDevice;
-                if (usbDevice == null) {
-                    List<UsbDevice> devices = device.listDevices();
-                    if (devices != null && !devices.isEmpty()) {
-                        usbDevice = devices.get(0);
-                    }
-                }
-
-                if (usbDevice == null) {
-                    uiHandler.post(() -> Toast.makeText(MainActivity.this,
-                            "未找到USB设备", Toast.LENGTH_SHORT).show());
-                    return;
                 }
 
                 // 请求权限（若无权限则阻塞等待用户点击授权）
