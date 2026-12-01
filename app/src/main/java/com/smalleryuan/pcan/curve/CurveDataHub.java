@@ -118,8 +118,6 @@ public final class CurveDataHub {
         }
         // 曲线历史回看：新创建通道时从原始帧预记录缓冲回填历史（已有数据的复用通道不回填）
         RawRing ring = rawHistory.get(frameId);
-        android.util.Log.d(TAG, "subscribe 0x" + Integer.toHexString(frameId)
-                + " raw=" + (ring != null ? ring.size : -1));
         if (ring != null) {
             for (Channel ch : channels) {
                 if (ch.buffer.size() == 0) {
@@ -206,11 +204,8 @@ public final class CurveDataHub {
                 }
                 ring = new RawRing();
                 rawHistory.put(frameId, ring);
-                android.util.Log.d(TAG, "rawHistory new: 0x" + Integer.toHexString(frameId));
             }
             ring.add(tsMs, data != null ? data.clone() : new byte[0]);
         }
     }
-
-    private static final String TAG = "CurveDataHub";
 }
