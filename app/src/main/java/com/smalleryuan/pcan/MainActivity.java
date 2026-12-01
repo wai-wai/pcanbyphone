@@ -109,6 +109,13 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvJ1939Devices;
     private final java.util.Random j1939Random = new java.util.Random();
 
+    // 差异分析（逆向）：每 ID 每字节/位变化统计
+    private final com.smalleryuan.pcan.analysis.DifferentialAnalyzer differentialAnalyzer =
+            new com.smalleryuan.pcan.analysis.DifferentialAnalyzer();
+    private View diffAnalysisContent;
+    private TextView tvDiffSummary;
+    private TextView tvDiffStats;
+
     // DM1 活跃故障码实时监控（PGN 0xFECA）+ DM2 历史故障码（PGN 0xFECB）
     private final com.smalleryuan.pcan.j1939.Dm1Monitor dm1Monitor =
             new com.smalleryuan.pcan.j1939.Dm1Monitor();
@@ -934,6 +941,19 @@ public class MainActivity extends AppCompatActivity {
         btnJ1939Claim.setOnClickListener(v -> onJ1939ClaimClicked());
         btnJ1939Request.setOnClickListener(v -> onJ1939RequestClicked());
 
+        // 差异分析面板（逆向：字节/位变化统计）
+        diffAnalysisContent = functionPage.findViewById(R.id.diff_analysis_content);
+        tvDiffSummary = functionPage.findViewById(R.id.tv_diff_summary);
+        tvDiffStats = functionPage.findViewById(R.id.tv_diff_stats);
+        Button btnDiffAnalysis = functionPage.findViewById(R.id.btn_diff_analysis);
+        Button btnDiffRefresh = functionPage.findViewById(R.id.btn_diff_refresh);
+        btnDiffAnalysis.setOnClickListener(v -> {
+            boolean show = diffAnalysisContent.getVisibility() != View.VISIBLE;
+            diffAnalysisContent.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) refreshDiffAnalysis();
+        });
+        btnDiffRefresh.setOnClickListener(v -> refreshDiffAnalysis());
+
         // DM1 故障监控面板
         dm1MonitorContent = functionPage.findViewById(R.id.dm1_monitor_content);
         tvDm1Summary = functionPage.findViewById(R.id.tv_dm1_summary);
@@ -1027,6 +1047,51 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 刷新在线设备列表（本机身份 + Address Claim 地址表） */
+    /** 刷新差异分析面板（主线程调用） */
+    private void refreshDiffAnalysis() {
+        if (tvDiffSummary == null || tvDiffStats == null) return;
+        long total = differentialAnalyzer.getTotalFrames();
+        tvDiffSummary.setText(String.format("差异分析: %d 个报文 / %d 帧",
+                differentialAnalyzer.getIdCount(), total));
+        if (total == 0) {
+            tvDiffStats.setText("（无数据，等待 RX 帧）");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        java.util.List<com.smalleryuan.pcan.analysis.DifferentialAnalyzer.IdStats> list =
+                differentialAnalyzer.snapshot();
+        for (int i = 0; i < list.size() && i < 20; i++) {
+            com.smalleryuan.pcan.analysis.DifferentialAnalyzer.IdStats st = list.get(i);
+            sb.append(String.format("0x%08X  %d帧%n", st.frameId, st.frames));
+            StringBuilder row = new StringBuilder(" ");
+            for (int b = 0; b < 8; b++) {
+                int pct = st.changePercent(b);
+                row.append(pct < 0 ? "  --" : String.format("%3d", pct));
+                if (b < 7) row.append('%');
+            }
+            sb.append(row).append('%').append('\n');
+            // 位级详情：只展示有变化的字节
+            for (int b = 0; b < 8; b++) {
+                com.smalleryuan.pcan.analysis.DifferentialAnalyzer.ByteStat s = st.bytes[b];
+                if (s == null || s.changes == 0) continue;
+                StringBuilder bits = new StringBuilder();
+                for (int bit = 0; bit < 8; bit++) {
+                    if (s.bitChanges[bit] > 0) {
+                        if (bits.length() > 0) bits.append(',');
+                        bits.append("b").append(bit).append(':').append(s.bitChanges[bit]);
+                    }
+                }
+                if (bits.length() > 0) {
+                    sb.append(String.format("   B%d 值变%d次 位[%s]%n", b, s.changes, bits));
+                }
+            }
+        }
+        if (list.size() > 20) {
+            sb.append("… 其余 ").append(list.size() - 20).append(" 个报文未显示（按帧数排序）");
+        }
+        tvDiffStats.setText(sb.toString());
+    }
+
     private void refreshJ1939DeviceList() {
         if (tvJ1939Devices == null) return;
         StringBuilder sb = new StringBuilder();
@@ -1628,7 +1693,15 @@ public class MainActivity extends AppCompatActivity {
         enqueueInsert(entity);
 
         // 信号曲线采样（订阅了该 ID 时提取 DBC 物理值，独立于过滤）
-        com.smalleryuan.pcan.curve.CurveDataHub.getInstance().onFrame(fId, safeData, fDlc, nowMs);
+        // hasDbc=true 时同时预记录原始帧，供曲线页首次订阅时回填历史（历史回看）
+        com.smalleryuan.pcan.dbc.DbcParser.DbcFile dbcFile0 =
+                com.smalleryuan.pcan.dbc.DbcHolder.get();
+        boolean hasDbcDef = dbcFile0 != null && dbcFile0.find(fId) != null;
+        com.smalleryuan.pcan.curve.CurveDataHub.getInstance()
+                .onFrame(fId, safeData, fDlc, nowMs, hasDbcDef);
+
+        // 差异分析统计（独立于过滤，全帧计入）
+        differentialAnalyzer.onFrame(fId, safeData, fDlc);
 
         // 显示层过滤：实时列表/合并模式/J1939重组/位图弹窗只处理通过过滤的帧
         if (!passesFilter) return;

@@ -101,13 +101,13 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 
 ## 后续规划（版本序列）
 
-- **v1.5.0 分析工具**：曲线历史回看（全量后台记录，打开页面前数据可追溯）+ 差异分析（帧/字节位变化热力图，参考 SavvyCAN）
-- **技术债（随版本渐进）**：MainActivity（1754 行）继续拆分——FilterPanelController 已拆（v1.4.9），后续 MonitorRxController → FunctionPanelController，根包按 device/ui/data 归位
+- **技术债（随版本渐进）**：MainActivity（~1800 行）继续拆分——FilterPanelController 已拆（v1.4.9），后续 MonitorRxController → FunctionPanelController，根包按 device/ui/data 归位
 - **暂缓**：CAN FD（受经典 CAN 硬件限制，待有 FD 硬件启动）
 - ~~j1939.dbc 导入实测~~（已完成，2026-12）：1.9MB 真实 J1939 全量 DBC（547 报文定义）解析验证通过——544 报文/3809 信号/1858 VAL_ 值表/3618 信号注释/453 报文注释/11 MUX 报文全部正确解析，桌面 JVM 耗时 127ms；dlc=0 Vector 伪报文正确跳过，SG_MUL_VAL_/BA_ 安全忽略；模拟器实测 UI 导入与 EEC1 端到端信号解码（注释+物理值+值表文字）均正常，无需代码修改
 
 ## Release
 
+- [v1.5.0](release/PCAN-USB-v1.5.0.apk)：曲线历史回看 + 差异分析——① 曲线历史回看：RX 路径对有 DBC 定义的报文全量预记录原始帧（每 ID 环形 3000 帧，LRU 上限 64 报文 ≈3MB），首次订阅曲线页时自动回填订阅前历史，页面关闭后通道保留（session 级），重新打开可直接回看全程；② 差异分析（逆向）：功能页新面板统计每报文每字节变化率/位变化直方图（DifferentialAnalyzer 纯 Java），快速定位活跃数据字段与固定字段；新增 8 项单测共 124 项全过；模拟器实测订阅前 25 帧历史回填成功、差异分析 EEC1 B0 97% 变化率 + 位级直方图正确
 - [v1.4.9](release/PCAN-USB-v1.4.9.apk)：标准日志格式导出 + 导入回放——功能页日志管理新增「标准导出」（PCAN Trace .trc V1.1 / GVRET CSV 双格式，流式分批写文件，时间轴相对首帧归零）与「导入回放」（SAF 选文件，自动识别 .trc/CSV 格式，按原始时间轴 × 1x/5x/20x 倍速驱动 RX 全链路——监控列表/数据库/曲线/DBC 解码全部生效，支持暂停/继续/停止）；新增 TraceFileCodec（宽容解析：兼容注释行/大小写/长度字段缺失，乱序时间钳制单调）与 ReplayController（poll 驱动状态机，切速不跳变）两个纯 Java 可测类，11 项新增单测共 116 项全过；技术债第一步：过滤面板逻辑拆分为 FilterPanelController（MainActivity 1990→1754 行）；模拟器实测注入→导出→回放 311 帧全链路闭环
 - [v1.4.8](release/PCAN-USB-v1.4.8.apk)：曲线页文字显示修复——暂停/清空按钮固定 72dp 宽度完整显示两字；图例重构为顶部逐行布局（修复行序颠倒、与 100% Y 轴标注重叠），超宽信号名 ellipsize 截断；时间轴首刻度左对齐/末刻度右对齐（修复两端刻度被屏幕边缘裁剪）；信号勾选 chips 超长名 ellipsize + maxWidth；模拟器实测 4 处修复全部生效
 - [v1.4.7](release/PCAN-USB-v1.4.7.apk)：信号曲线绘制（示波器视图）——监控页长按报文新增「信号曲线」入口（需 DBC 定义），单报文多信号（≤4 条）实时曲线：自绘 Canvas 曲线 View（零第三方依赖），每信号按 DBC 量程归一化 Y 轴（无量程时用窗口动态范围），图例实时物理值；RX 链路 CurveDataHub 单点挂钩 + 每信号 3000 点环形缓冲 + 像素列 min/max 聚合绘制（防高频振荡削峰）；单指回看/双指缩放/双击恢复实时/暂停冻结；DBC 解析新增 [min|max] 物理量程字段；全部以 105 项单元测试验证；模拟器实测正弦注入曲线形态与实时值更新
