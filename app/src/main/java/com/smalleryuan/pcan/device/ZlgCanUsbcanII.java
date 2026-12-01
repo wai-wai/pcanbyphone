@@ -71,6 +71,9 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     // RX 帧队列: USB 一次 bulkTransfer 可能返回多帧, 解码后入队, 由 read() 逐帧消费
     private final LinkedList<CANFrame> rxQueue = new LinkedList<>();
 
+    // RX 字节流分帧器：跨读缓存残留字节并拼接完整 19B 帧（防 USB 栈合并/截断致失步）
+    private final ZlgRxStream rxStream = new ZlgRxStream();
+
     // 32bit 时间戳（0.1ms/tick）→ 墙钟换算（仅 read 调用线程访问）
     private boolean hwTsInit;
     private long tsWrapUs;          // 32bit tick 回绕累计（µs）
@@ -192,6 +195,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         tsWrapUs = 0;
         lastRawTsUs = 0;
         rxResidueCount = 0;
+        rxStream.clear();
         synchronized (this) { rxQueue.clear(); }
         registerReceiver();
 
@@ -373,6 +377,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         epMsgOut = null;
         epMsgIn = null;
         opened = false;
+        rxStream.clear();
         synchronized (this) { rxQueue.clear(); }
 
         Log.i(TAG, "closed");
@@ -409,20 +414,22 @@ public class ZlgCanUsbcanII implements IPCANDevice {
             return 0;
         }
 
-        // RX 端点读新数据（设备逐帧 URB 上报，19B/帧，一次最多收 RX_FRAMES_PER_READ 帧）
+        // RX 端点读新数据；设备实测逐帧 URB 上报（19B/帧），USB 栈若合并/截断
+        // 由 ZlgRxStream 跨读拼接，不丢残留
         byte[] buf = new byte[ZlgFrameCodec.FRAME_SIZE * RX_FRAMES_PER_READ];
         int r = conn.bulkTransfer(epMsgIn, buf, buf.length, timeoutMs);
         if (r <= 0) return -1;  // 空轮询是常态，不打日志
 
-        int frames = r / ZlgFrameCodec.FRAME_SIZE;
-        if (r % ZlgFrameCodec.FRAME_SIZE != 0) {
+        List<byte[]> frames = rxStream.feed(buf, r);
+        int pending = rxStream.pendingSize();
+        if (pending > 0) {
             rxResidueCount++;
-            Log.w(TAG, "rx not frame-aligned: r=" + r + " residue=" + rxResidueCount);
+            Log.w(TAG, "rx stream pending=" + pending + "B (拼接中) residue=" + rxResidueCount);
         }
 
         synchronized (this) {
-            for (int i = 0; i < frames; i++) {
-                CANFrame f = ZlgFrameCodec.decodeRx(buf, i * ZlgFrameCodec.FRAME_SIZE);
+            for (byte[] fb : frames) {
+                CANFrame f = ZlgFrameCodec.decodeRx(fb, 0);
                 if (f != null) {
                     f.timestampUs = toWallUs(f.timestampUs);
                     rxQueue.addLast(f);

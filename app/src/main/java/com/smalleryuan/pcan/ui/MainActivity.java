@@ -493,7 +493,8 @@ public class MainActivity extends AppCompatActivity {
         
         if (deviceConnected && detectedDevice != null) {
             vDeviceStatus.setBackgroundResource(R.drawable.device_status_connected);
-            tvDeviceStatus.setText("已连接");
+            String type = PCANDeviceHolder.typeLabel(PCANDeviceHolder.detectType(detectedDevice));
+            tvDeviceStatus.setText("已连接" + (type != null ? " · " + type : ""));
             tvDeviceStatus.setTextColor(getColor(R.color.green));
             btnPcanPower.setEnabled(true);
         } else {
