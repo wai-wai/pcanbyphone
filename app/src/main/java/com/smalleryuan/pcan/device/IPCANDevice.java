@@ -1,8 +1,10 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
 
 import android.hardware.usb.UsbDevice;
 
 import java.util.List;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.CANFrame;
 
 /**
  * PCAN 设备标准接口。

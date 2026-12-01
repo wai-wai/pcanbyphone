@@ -10,8 +10,8 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.smalleryuan.pcan.DBHelper;
-import com.smalleryuan.pcan.LogPreviewAdapter;
+import com.smalleryuan.pcan.data.DBHelper;
+import com.smalleryuan.pcan.ui.LogPreviewAdapter;
 import com.smalleryuan.pcan.R;
 
 import java.io.File;
@@ -22,6 +22,8 @@ import java.util.concurrent.ExecutorService;
 
 import android.os.Environment;
 import android.os.Handler;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.LogPreviewAdapter;
 
 /**
  * 功能页"日志管理"面板控制器：展开/收起、按时间范围导出、当天日志预览、清理全部日志。

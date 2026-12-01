@@ -1,10 +1,12 @@
 package com.smalleryuan.pcan.j1939;
 
-import com.smalleryuan.pcan.CANFrame;
+import com.smalleryuan.pcan.device.CANFrame;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.SendActivity;
 
 /**
  * SAE J1939-21 TP 发送侧状态机（RTS/CTS 流控，点对点多包发送）。

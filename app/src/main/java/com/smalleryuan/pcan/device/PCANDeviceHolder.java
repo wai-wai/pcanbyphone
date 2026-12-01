@@ -1,7 +1,12 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
 
 import android.content.Context;
 import android.hardware.usb.UsbDevice;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.DeviceSelectorActivity;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.PCANUSB;
+import com.smalleryuan.pcan.device.PCANDeviceHolder;
 
 public class PCANDeviceHolder {
     private static final PCANDeviceHolder INSTANCE = new PCANDeviceHolder();

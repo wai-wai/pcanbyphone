@@ -20,6 +20,7 @@ import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import com.smalleryuan.pcan.ui.MainActivity;
 
 /**
  * MonitorRxController 单测：帧统计语义、入库缓冲、合并模式聚合节流、
@@ -64,7 +65,7 @@ public class MonitorRxControllerTest {
 
     static class RecordingSender implements MonitorRxController.FrameSender {
         final List<Integer> sentCounts = new ArrayList<>();
-        @Override public void send(List<com.smalleryuan.pcan.CANFrame> frames, long delayMs) {
+        @Override public void send(List<com.smalleryuan.pcan.device.CANFrame> frames, long delayMs) {
             sentCounts.add(frames.size());
         }
     }

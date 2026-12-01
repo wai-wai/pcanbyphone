@@ -201,9 +201,9 @@ public class J1939DecoderTest {
         assertNull(asm.feed(0x1CEC0102, rts, 8, t));
 
         // 自动应答 CTS：DA=02, SA=01，全部2包接受
-        java.util.List<com.smalleryuan.pcan.CANFrame> resp = asm.drainResponses();
+        java.util.List<com.smalleryuan.pcan.device.CANFrame> resp = asm.drainResponses();
         assertEquals(1, resp.size());
-        com.smalleryuan.pcan.CANFrame cts = resp.get(0);
+        com.smalleryuan.pcan.device.CANFrame cts = resp.get(0);
         assertEquals(0x18EC0201, cts.id);
         assertTrue(cts.isExtended);
         assertEquals(0x11, cts.data[0] & 0xFF);
@@ -225,9 +225,9 @@ public class J1939DecoderTest {
         assertEquals(0x88, done.data[7] & 0xFF);
 
         // 收齐后自动应答 EOM：DA=02, SA=01
-        java.util.List<com.smalleryuan.pcan.CANFrame> resp2 = asm.drainResponses();
+        java.util.List<com.smalleryuan.pcan.device.CANFrame> resp2 = asm.drainResponses();
         assertEquals(1, resp2.size());
-        com.smalleryuan.pcan.CANFrame eom = resp2.get(0);
+        com.smalleryuan.pcan.device.CANFrame eom = resp2.get(0);
         assertEquals(0x18EC0201, eom.id);
         assertEquals(0x13, eom.data[0] & 0xFF);
         assertEquals(10, eom.data[1] & 0xFF);

@@ -8,13 +8,14 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.smalleryuan.pcan.CANFrame;
+import com.smalleryuan.pcan.device.CANFrame;
 import com.smalleryuan.pcan.R;
 import com.smalleryuan.pcan.analysis.DifferentialAnalyzer;
 import com.smalleryuan.pcan.j1939.AddressManager;
 import com.smalleryuan.pcan.j1939.Dm1Monitor;
 
 import java.util.List;
+import com.smalleryuan.pcan.ui.MainActivity;
 
 /**
  * 功能页面板控制器（v1.5.0 技术债渐进拆分第二步，从 MainActivity 迁出）：

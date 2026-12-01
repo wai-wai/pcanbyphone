@@ -2,10 +2,10 @@ package com.smalleryuan.pcan.ui;
 
 import android.util.Log;
 
-import com.smalleryuan.pcan.CANFrame;
-import com.smalleryuan.pcan.IPCANDevice;
-import com.smalleryuan.pcan.PCANDeviceHolder;
-import com.smalleryuan.pcan.TimerManager;
+import com.smalleryuan.pcan.device.CANFrame;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.PCANDeviceHolder;
+import com.smalleryuan.pcan.device.TimerManager;
 import com.smalleryuan.pcan.analysis.DifferentialAnalyzer;
 import com.smalleryuan.pcan.curve.CurveDataHub;
 import com.smalleryuan.pcan.dbc.DbcHolder;
@@ -29,6 +29,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.SendActivity;
 
 /**
  * RX 数据编排主链控制器（技术债第三步，自 MainActivity 迁出）。

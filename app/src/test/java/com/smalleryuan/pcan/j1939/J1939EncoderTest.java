@@ -3,7 +3,7 @@ package com.smalleryuan.pcan.j1939;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-import com.smalleryuan.pcan.CANFrame;
+import com.smalleryuan.pcan.device.CANFrame;
 
 import org.junit.Test;
 

@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.ui;
 
 import android.view.LayoutInflater;
 import android.view.View;
@@ -10,6 +10,9 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.smalleryuan.pcan.data.DBHelper;
+import com.smalleryuan.pcan.ui.LogPreviewAdapter;
+import com.smalleryuan.pcan.R;
 
 public class LogPreviewAdapter extends RecyclerView.Adapter<LogPreviewAdapter.PreviewViewHolder> {
 

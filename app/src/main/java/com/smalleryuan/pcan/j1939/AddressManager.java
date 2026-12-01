@@ -1,9 +1,10 @@
 package com.smalleryuan.pcan.j1939;
 
-import com.smalleryuan.pcan.CANFrame;
+import com.smalleryuan.pcan.device.CANFrame;
 
 import java.util.List;
 import java.util.Map;
+import com.smalleryuan.pcan.ui.MainActivity;
 
 /**
  * SAE J1939-81 简化网络管理：本机身份（SA + 64 位 NAME）、地址请求应答、地址冲突处理。

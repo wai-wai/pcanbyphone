@@ -14,6 +14,7 @@ import com.smalleryuan.pcan.filter.CanIdFilter;
 import com.smalleryuan.pcan.repository.FilterConfigRepository;
 
 import java.util.concurrent.ExecutorService;
+import com.smalleryuan.pcan.ui.MainActivity;
 
 /**
  * 调试页「过滤」面板控制器：规则增删改选、使能开关、状态文本、持久化。

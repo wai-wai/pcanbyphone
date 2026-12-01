@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.analysis;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;

@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.ui;
 
 import android.app.Activity;
 import android.hardware.usb.UsbDevice;
@@ -18,6 +18,12 @@ import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.PCANUSB;
+import com.smalleryuan.pcan.device.PCANDeviceHolder;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.DeviceSelectorActivity;
+import com.smalleryuan.pcan.R;
 
 /**
  * 启动时的设备选择弹窗

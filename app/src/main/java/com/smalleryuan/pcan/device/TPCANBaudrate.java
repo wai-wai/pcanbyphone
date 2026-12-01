@@ -1,4 +1,6 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
+import com.smalleryuan.pcan.device.TPCANBaudrate;
+import com.smalleryuan.pcan.device.PCANBasic;
 
 /**
  * PCAN-Basic baud-rate codes. These match the upstream

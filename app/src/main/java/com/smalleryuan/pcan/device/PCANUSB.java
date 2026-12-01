@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -16,6 +16,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.PCANUSB;
+import com.smalleryuan.pcan.device.TPCANBaudrate;
+import com.smalleryuan.pcan.device.CANFrame;
 
 /**
  * PCAN-USB (classic) 实现。

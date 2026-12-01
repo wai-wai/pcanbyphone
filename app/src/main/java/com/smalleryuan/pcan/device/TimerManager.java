@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
 
 import android.os.Handler;
 import android.os.Looper;
@@ -15,6 +15,13 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import com.smalleryuan.pcan.data.DBHelper;
+import com.smalleryuan.pcan.data.FrameConfig;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.PCANUSB;
+import com.smalleryuan.pcan.device.CANFrame;
+import com.smalleryuan.pcan.device.PCANDeviceHolder;
+import com.smalleryuan.pcan.device.TimerManager;
 
 public class TimerManager {
     private static final String TAG = "TimerManager";

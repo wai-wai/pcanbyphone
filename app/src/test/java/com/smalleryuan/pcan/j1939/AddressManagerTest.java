@@ -5,7 +5,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.smalleryuan.pcan.CANFrame;
+import com.smalleryuan.pcan.device.CANFrame;
 import com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable;
 
 import org.junit.Test;

@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.ui;
 
 import android.app.Dialog;
 import android.content.Context;
@@ -12,6 +12,10 @@ import android.widget.TextView;
 import com.smalleryuan.pcan.entity.LogRecordEntity;
 
 import java.util.List;
+import com.smalleryuan.pcan.data.LogItem;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.BitMapDialog;
+import com.smalleryuan.pcan.R;
 
 /**
  * 位图弹窗：显示CAN报文的8x8位矩阵

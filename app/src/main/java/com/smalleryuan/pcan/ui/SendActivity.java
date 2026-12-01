@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.ui;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -33,6 +33,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import com.smalleryuan.pcan.device.CANFrame;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.PCANDeviceHolder;
+import com.smalleryuan.pcan.device.TimerManager;
+import com.smalleryuan.pcan.data.FrameConfig;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.SendActivity;
+import com.smalleryuan.pcan.R;
 
 public class SendActivity extends AppCompatActivity implements TimerManager.SendListener {
 

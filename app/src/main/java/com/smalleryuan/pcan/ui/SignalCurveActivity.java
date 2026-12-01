@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.ui;
 
 import android.os.Bundle;
 import android.widget.Button;
@@ -18,6 +18,8 @@ import com.smalleryuan.pcan.ui.SignalCurveView;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.smalleryuan.pcan.ui.SignalCurveActivity;
+import com.smalleryuan.pcan.R;
 
 /**
  * 信号曲线页：展示单报文下多个 DBC 信号的实时曲线。

@@ -1,4 +1,6 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
+import com.smalleryuan.pcan.device.TPCANMsg;
+import com.smalleryuan.pcan.device.CANFrame;
 
 /**
  * CAN 帧数据类，替代 TPCANMsg 作为统一的帧表示。

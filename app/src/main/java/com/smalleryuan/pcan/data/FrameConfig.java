@@ -1,4 +1,5 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.data;
+import com.smalleryuan.pcan.data.FrameConfig;
 
 public class FrameConfig {
     public long id;

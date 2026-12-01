@@ -1,6 +1,6 @@
 package com.smalleryuan.pcan.j1939;
 
-import com.smalleryuan.pcan.CANFrame;
+import com.smalleryuan.pcan.device.CANFrame;
 
 import java.util.ArrayList;
 import java.util.Arrays;

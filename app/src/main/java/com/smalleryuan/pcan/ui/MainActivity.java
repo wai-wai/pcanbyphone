@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -41,6 +41,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import com.smalleryuan.pcan.device.CANFrame;
+import com.smalleryuan.pcan.device.IPCANDevice;
+import com.smalleryuan.pcan.device.PCANUSB;
+import com.smalleryuan.pcan.device.PCANDeviceHolder;
+import com.smalleryuan.pcan.device.TimerManager;
+import com.smalleryuan.pcan.data.DBHelper;
+import com.smalleryuan.pcan.data.FrameConfig;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.ui.SendActivity;
+import com.smalleryuan.pcan.ui.SignalCurveActivity;
+import com.smalleryuan.pcan.ui.DeviceSelectorActivity;
+import com.smalleryuan.pcan.ui.BitMapDialog;
+import com.smalleryuan.pcan.R;
 
 public class MainActivity extends AppCompatActivity {
 

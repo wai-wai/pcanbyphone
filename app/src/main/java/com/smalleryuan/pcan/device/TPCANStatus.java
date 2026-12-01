@@ -1,4 +1,5 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
+import com.smalleryuan.pcan.device.TPCANStatus;
 
 /**
  * PCAN-Basic API status / error codes.

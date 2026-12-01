@@ -1,4 +1,5 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.device;
+import com.smalleryuan.pcan.device.TPCANMsg;
 
 /**
  * Represents a CAN frame sent/received via the PCAN-Basic API.

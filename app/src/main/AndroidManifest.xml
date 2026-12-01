@@ -23,7 +23,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Pcan">
         <activity
-            android:name=".MainActivity"
+            android:name=".ui.MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -38,16 +38,16 @@
                 android:resource="@xml/device_filter" />
         </activity>
         <activity
-            android:name=".DeviceSelectorActivity"
+            android:name=".ui.DeviceSelectorActivity"
             android:exported="false">
         </activity>
         <activity
-            android:name=".SendActivity"
+            android:name=".ui.SendActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize">
         </activity>
         <activity
-            android:name=".SignalCurveActivity"
+            android:name=".ui.SignalCurveActivity"
             android:exported="false">
         </activity>
     </application>

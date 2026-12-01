@@ -1,4 +1,4 @@
-package com.smalleryuan.pcan;
+package com.smalleryuan.pcan.data;
 
 import android.content.Context;
 
@@ -12,6 +12,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import com.smalleryuan.pcan.ui.MainActivity;
+import com.smalleryuan.pcan.data.FrameConfig;
+import com.smalleryuan.pcan.data.DBHelper;
 
 public class DBHelper {
     private final LogRecordRepository logRecordRepository;
