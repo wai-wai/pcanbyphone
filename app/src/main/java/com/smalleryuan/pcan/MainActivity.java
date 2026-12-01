@@ -87,7 +87,9 @@ public class MainActivity extends AppCompatActivity {
     private androidx.recyclerview.widget.RecyclerView logRecycler;
     private com.smalleryuan.pcan.adapter.LiveListAdapter liveListAdapter;
     private com.smalleryuan.pcan.adapter.MergedAdapter mergedAdapter;
-    private androidx.lifecycle.MutableLiveData<java.util.List<com.smalleryuan.pcan.entity.MergedItem>> mergedLiveData;
+    // 合并模式 LiveData 数据源（MonitorRxController 发布，本类 observe）
+    private final androidx.lifecycle.MutableLiveData<java.util.List<com.smalleryuan.pcan.entity.MergedItem>> mergedLiveData =
+            new androidx.lifecycle.MutableLiveData<>(new java.util.ArrayList<>());
     private volatile boolean mergeModeEnabled = false;
     private volatile boolean showTxEnabled = true;
     private volatile boolean showJ1939 = false;
@@ -118,6 +120,9 @@ public class MainActivity extends AppCompatActivity {
     // 功能页面板（J1939 网络 / DM1/DM2 / 差异分析）已拆分至 FunctionPanelController
     private com.smalleryuan.pcan.ui.FunctionPanelController functionPanel;
 
+    // RX 数据编排主链（统计/入库缓冲/合并聚合/J1939 分发）已拆分至 MonitorRxController
+    private com.smalleryuan.pcan.ui.MonitorRxController monitorRx;
+
     private static final int REQ_PICK_DBC = 1001;
     private static final int REQ_PICK_REPLAY = 1002;
     private static final String DBC_PREFS = "dbc";
@@ -131,27 +136,17 @@ public class MainActivity extends AppCompatActivity {
     // 临时 ID 生成器：数据库自增 id 写入前都是 0，用这个保证 DiffUtil 能区分不同项
     private final AtomicInteger tempIdGenerator = new AtomicInteger(0);
 
-    // 合并模式下的内存聚合数据（key: frameId_isExtended_type）
-    // ⚠️ 只允许在 UI 线程访问，保证线程安全和插入顺序
-    private final java.util.Map<String, com.smalleryuan.pcan.entity.MergedItem> mergedItems = new java.util.LinkedHashMap<>();
+    // 合并模式下的内存聚合与帧统计、数据库插入缓冲已拆分至 MonitorRxController
     private volatile long sessionStartTime = 0;
     private TextView tvHeaderTime;
     private TextView tvHeaderInterval;
     private TextView tvHeaderCount;
-    // 间隔和计数用 ConcurrentHashMap，后台线程可安全访问
-    private final java.util.Map<String, Long> lastFrameNanos = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.Map<String, Long> firstFrameUs = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.Map<String, Integer> frameCounts = new java.util.concurrent.ConcurrentHashMap<>();
 
-    // 数据库插入缓冲：批量插入，减少 PagingSource 失效频率，避免 UI 卡死
-    private final java.util.List<LogRecordEntity> insertBuffer = new java.util.ArrayList<>();
-    private final Object insertBufferLock = new Object();
     private static final long INSERT_FLUSH_INTERVAL_MS = 500; // 每 500ms 批量插入一次，平衡实时性和性能
-    private static final int INSERT_BUFFER_MAX_SIZE = 500; // 缓冲上限，超过立即 flush，防止内存溢出
     private final Runnable flushRunnable = new Runnable() {
         @Override
         public void run() {
-            flushInsertBuffer();
+            monitorRx.flushInsertBuffer();
             uiHandler.postDelayed(this, INSERT_FLUSH_INTERVAL_MS);
         }
     };
@@ -177,47 +172,12 @@ public class MainActivity extends AppCompatActivity {
 
             // 清理过期的时间戳和计数缓存，防止内存无限增长
             long staleCutoff = System.currentTimeMillis() - STALE_KEY_THRESHOLD_MS;
-            java.util.Iterator<java.util.Map.Entry<String, Long>> iter =
-                    lastFrameNanos.entrySet().iterator();
-            int cleanedCount = 0;
-            while (iter.hasNext()) {
-                java.util.Map.Entry<String, Long> entry = iter.next();
-                if (entry.getValue() < staleCutoff) {
-                    iter.remove();
-                    frameCounts.remove(entry.getKey());
-                    firstFrameUs.remove(entry.getKey());
-                    cleanedCount++;
-                }
-            }
+            int cleanedCount = monitorRx.clearStaleStats(staleCutoff);
             if (cleanedCount > 0) {
                 Log.i(TAG, "Cleaned up " + cleanedCount + " stale keys from frameCounts/lastFrameNanos");
             }
 
             uiHandler.postDelayed(this, CLEANUP_INTERVAL_MS);
-        }
-    };
-
-    // 合并模式 UI 刷新节流：避免高帧率下每帧都刷新导致 UI 卡死
-    private final Set<String> pendingMergedUpdates = new java.util.HashSet<>();
-    private boolean mergedRefreshScheduled = false;
-    private static final long MERGED_REFRESH_INTERVAL_MS = 100; // 合并模式下最高 10fps 刷新
-    private final Runnable mergedRefreshRunnable = new Runnable() {
-        @Override
-        public void run() {
-            mergedRefreshScheduled = false;
-            if (!mergeModeEnabled || pendingMergedUpdates.isEmpty()) return;
-            Set<String> updates = new java.util.HashSet<>(pendingMergedUpdates);
-            pendingMergedUpdates.clear();
-            for (String key : updates) {
-                String[] parts = key.split("_", 3);
-                if (parts.length < 3) continue;
-                try {
-                    int frameId = Integer.parseInt(parts[0]);
-                    boolean isExtended = "EXT".equals(parts[1]);
-                    String type = parts[2];
-                    mergedAdapter.updateItem(frameId, isExtended, type);
-                } catch (NumberFormatException ignored) {}
-            }
         }
     };
 
@@ -388,6 +348,31 @@ public class MainActivity extends AppCompatActivity {
         TimerManager.getInstance().init(pcanDatabase);
         TimerManager.getInstance().setGlobalPaused(false);
 
+        // RX 数据编排主链控制器（显示层通过回调接口解耦）
+        monitorRx = new com.smalleryuan.pcan.ui.MonitorRxController(
+                new com.smalleryuan.pcan.ui.MonitorRxController.UiScheduler() {
+                    @Override
+                    public void post(Runnable r) { uiHandler.post(r); }
+                    @Override
+                    public void postDelayed(Runnable r, long delayMs) { uiHandler.postDelayed(r, delayMs); }
+                },
+                dbExecutor, dbHelper::insertAll,
+                (frames, delayMs) -> writeJ1939Frames(frames, delayMs),
+                liveBuffer::add,
+                new com.smalleryuan.pcan.ui.MonitorRxController.BitmapHook() {
+                    @Override
+                    public boolean isActive() { return bitmapDialogActive; }
+                    @Override
+                    public void refresh(int frameId, String type, byte[] data, int dlc) {
+                        refreshBitMapDialogIfNeeded(frameId, type, data, dlc);
+                    }
+                },
+                mergedLiveData::setValue,
+                tempIdGenerator, differentialAnalyzer, dm1Monitor, dm2History,
+                tpAssembler, j1939Random);
+        monitorRx.setMergeModeEnabled(mergeModeEnabled);
+        monitorRx.setShowJ1939(showJ1939);
+
         // 加载本机 J1939 身份（SA/NAME），无保存值时用默认身份
         android.content.SharedPreferences j1939AddrPrefs =
                 getSharedPreferences(J1939_ADDR_PREFS, MODE_PRIVATE);
@@ -515,19 +500,11 @@ public class MainActivity extends AppCompatActivity {
     private final Runnable staleCheckRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!mergeModeEnabled || mergedItems.isEmpty()) {
+            if (!mergeModeEnabled || monitorRx.isMergedEmpty()) {
                 uiHandler.postDelayed(this, 2000);
                 return;
             }
-            long nowMs = System.currentTimeMillis();
-            boolean anyChanged = false;
-            for (MergedItem item : mergedItems.values()) {
-                boolean shouldStale = (nowMs - item.timestamp) > 1000;
-                if (shouldStale != item.isStale) {
-                    item.isStale = shouldStale;
-                    anyChanged = true;
-                }
-            }
+            boolean anyChanged = monitorRx.refreshStaleFlags(System.currentTimeMillis());
             if (anyChanged) {
                 mergedAdapter.notifyItemRangeChanged(0, mergedAdapter.getItemCount(), "stale");
             }
@@ -585,8 +562,8 @@ public class MainActivity extends AppCompatActivity {
         liveListAdapter = new com.smalleryuan.pcan.adapter.LiveListAdapter(this);
         mergedAdapter = new MergedAdapter(this);
 
-        // 合并模式数据源初始化
-        mergedLiveData = new androidx.lifecycle.MutableLiveData<>(new java.util.ArrayList<>());
+        // 合并模式数据源初始化（LiveData 由本类持有、MonitorRxController 发布）
+        monitorRx.setMergedDisplay(mergedAdapter::updateItem);
         mergedLiveData.observe(this, items -> {
             mergedAdapter.submitList(items);
         });
@@ -659,16 +636,10 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btn_clear_log).setOnClickListener(v -> {
             sessionStartTime = System.currentTimeMillis(); // 清空后重置会话开始时间
-            frameCounts.clear(); // 清空计数
-            lastFrameNanos.clear(); // 清空间隔时间
-            firstFrameUs.clear(); // 清空首帧时间
-            pendingMergedUpdates.clear();
-            mergedRefreshScheduled = false;
-            uiHandler.removeCallbacks(mergedRefreshRunnable);
+            monitorRx.clearStats(); // 清空计数与间隔时间
+            monitorRx.clearMerged();
             // 先清空插入缓冲，避免旧数据稍后又写入
-            synchronized (insertBufferLock) {
-                insertBuffer.clear();
-            }
+            monitorRx.clearInsertBuffer();
             dbExecutor.execute(() -> {
                 dbHelper.clearAllLogs();
             });
@@ -677,16 +648,9 @@ public class MainActivity extends AppCompatActivity {
             txCount.set(0);
             if (tvRxCount != null) tvRxCount.setText("0");
             if (tvTxCount != null) tvTxCount.setText("0");
-            lastFrameNanos.clear();
-            firstFrameUs.clear();
-            frameCounts.clear();
             // 清空非合并模式环形缓冲
             liveBuffer.clear();
-            // 清空合并模式的内存数据
-            mergedItems.clear();
-            if (mergeModeEnabled) {
-                mergedLiveData.setValue(new java.util.ArrayList<>());
-            } else {
+            if (!mergeModeEnabled) {
                 liveListAdapter.submitList(new java.util.ArrayList<>());
             }
             autoScrollToBottom = true;
@@ -696,12 +660,12 @@ public class MainActivity extends AppCompatActivity {
 
         cbMergeFrames.setOnCheckedChangeListener((buttonView, isChecked) -> {
             mergeModeEnabled = isChecked;
+            monitorRx.setMergeModeEnabled(isChecked);
             if (isChecked) {
                 // 切换到合并模式
                 logRecycler.setAdapter(mergedAdapter);
                 mergedAdapter.setMergeMode(true);
-                mergedItems.clear();
-                mergedLiveData.setValue(new java.util.ArrayList<>());
+                monitorRx.clearMerged();
             } else {
                 // 切换到非合并模式
                 logRecycler.setAdapter(liveListAdapter);
@@ -723,6 +687,7 @@ public class MainActivity extends AppCompatActivity {
 
         cbJ1939.setOnCheckedChangeListener((buttonView, isChecked) -> {
             showJ1939 = isChecked;
+            monitorRx.setShowJ1939(isChecked);
             liveListAdapter.setShowJ1939(isChecked);
             mergedAdapter.setShowJ1939(isChecked);
             tpAssembler.reset();
@@ -790,23 +755,18 @@ public class MainActivity extends AppCompatActivity {
 
         String tsKey = finalFrameId + "_" + (finalIsExtended ? "EXT" : "STD") + "_TX_TIMER";
 
-        // 计算间隔（微秒）（ConcurrentHashMap，线程安全）
-        Long lastUs = lastFrameNanos.get(tsKey);
-        long intervalUs = (lastUs != null) ? (nowUs - lastUs) : 0L;
-        lastFrameNanos.put(tsKey, nowUs);
+        // 统计（ConcurrentHashMap，线程安全）
+        com.smalleryuan.pcan.ui.MonitorRxController.FrameStats st =
+                monitorRx.computeTxInterval(tsKey, nowUs);
+        long intervalUs = st.intervalUs;
+        int curCount = st.count;
 
-        // 计数（ConcurrentHashMap，线程安全）
-        Integer curCount = frameCounts.get(tsKey);
-        if (curCount == null) curCount = 0;
-        curCount = curCount + 1;
-        frameCounts.put(tsKey, curCount);
-
-        // 合并模式：将更新 post 到 UI 线程，保证 mergedItems 只在 UI 线程访问
+        // 合并模式：将更新 post 到 UI 线程，保证聚合数据只在 UI 线程访问
         if (mergeModeEnabled && showTxEnabled) {
             final int finalCurCount = curCount;
             final long finalIntervalUs = intervalUs;
             final byte[] finalData = finalDataCopy != null ? finalDataCopy : new byte[0];
-            uiHandler.post(() -> upsertMergedItem(finalFrameId, finalIsExtended, "TX",
+            uiHandler.post(() -> monitorRx.upsertMergedItem(finalFrameId, finalIsExtended, "TX",
                     finalCurCount, finalIntervalUs, nowMs,
                     Math.min(finalDataLen, 8), finalData, null));
         }
@@ -818,7 +778,7 @@ public class MainActivity extends AppCompatActivity {
         entity.isRtr = false;
         entity.dlc = Math.min(finalDataLen, 8);
         entity.data = finalDataCopy != null ? finalDataCopy : new byte[0];
-        entity.dataStr = bytesToHexString(entity.data);
+        entity.dataStr = com.smalleryuan.pcan.ui.MonitorRxController.bytesToHexString(entity.data);
         entity.timestamp = nowMs;
         entity.type = "TX";
         entity.count = curCount;
@@ -869,7 +829,7 @@ public class MainActivity extends AppCompatActivity {
                     final long tsBase = System.currentTimeMillis() * 1000;
                     injector.execute(() -> {
                         for (int i = 0; i < count; i++) {
-                            processReceivedFrame(id, ext, dlc, data, tsBase + i * intervalMs * 1000, true);
+                            monitorRx.onFrameReceived(id, ext, dlc, data, tsBase + i * intervalMs * 1000, true);
                             if (intervalMs > 0) {
                                 try {
                                     Thread.sleep(intervalMs);
@@ -1200,10 +1160,10 @@ public class MainActivity extends AppCompatActivity {
             loadDbcFromUri(uri, true);
         } else if (requestCode == REQ_PICK_REPLAY && resultCode == RESULT_OK && data != null
                 && data.getData() != null) {
-            // 日志回放：解析文件后按原始时间轴喂 processReceivedFrame（RX 路径）
+            // 日志回放：解析文件后按原始时间轴喂 monitorRx.onFrameReceived（RX 路径）
             if (logManagerController != null) {
                 logManagerController.handleReplayUri(data.getData(),
-                        f -> processReceivedFrame(f.frameId, f.isExtended, f.dlc, f.data,
+                        f -> monitorRx.onFrameReceived(f.frameId, f.isExtended, f.dlc, f.data,
                                 sessionStartTime * 1000L + f.timestampUs,
                                 filterPanel.matchesFilter(f.frameId)));
             }
@@ -1299,10 +1259,8 @@ public class MainActivity extends AppCompatActivity {
         pollingThread.start();
         uiHandler.postDelayed(staleCheckRunnable, 2000);
         // 清空之前的数据，重新开始
-        frameCounts.clear();
-        lastFrameNanos.clear();
-            firstFrameUs.clear();
-        mergedItems.clear();
+        monitorRx.clearStats();
+        monitorRx.clearMerged();
         liveBuffer.clear();
         tempIdGenerator.set(0);
         uiHandler.post(() -> {
@@ -1376,12 +1334,11 @@ public class MainActivity extends AppCompatActivity {
                         } else {
                             fData = null;
                         }
-                        processReceivedFrame(fId, fExt, fDlc, fData, frame.timestampUs, passesFilter);
+                        monitorRx.onFrameReceived(fId, fExt, fDlc, fData, frame.timestampUs, passesFilter);
                     } else {
                         // 没收到帧，退出内层循环，等待下一轮
                         break;
-                    }
-                }
+                    }                }
 
                 // 无数据时每5秒打印一次状态
                 if (readsThisRound == 0) {
@@ -1405,203 +1362,6 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         Log.i(TAG, "pollLoop ended, total received=" + frameCount.get());
-    }
-
-    private void processReceivedFrame(int fId, boolean fExt, int fDlc, byte[] fData, long timestampUs,
-                                      boolean passesFilter) {
-        long nowMs = System.currentTimeMillis();
-        String tsKey = fId + "_" + (fExt ? "EXT" : "STD") + "_RX";
-
-        lastFrameNanos.put(tsKey, timestampUs);
-
-        // 间隔显示用全程平均周期：(最新帧时间 - 首帧时间) / (次数-1)。
-        // XCAN 固件的时间戳是 USB 打包时刻而非总线接收时刻，且帧以 burst 方式批量发送，
-        // 单帧间隔和滑动平均都会严重失真；全程平均对打包节奏免疫，与 PCAN 参考软件
-        // 的"周期"列语义一致
-        Long firstUs = firstFrameUs.get(tsKey);
-        if (firstUs == null) {
-            firstFrameUs.put(tsKey, timestampUs);
-            firstUs = timestampUs;
-        }
-        Integer prevCountBoxed = frameCounts.get(tsKey);
-        int prevCount = prevCountBoxed == null ? 0 : prevCountBoxed;
-        // 当前帧是第 prevCount+1 帧，帧间间隔共 prevCount 个
-        long intervalUs = prevCount >= 1 ? (timestampUs - firstUs) / prevCount : 0L;
-        int curCount = prevCount + 1;
-        frameCounts.put(tsKey, curCount);
-
-        // 每帧必做：数据 hex 只在 RX 线程算一次，UI 侧复用
-        byte[] safeData = fData != null ? fData : new byte[0];
-        String dataStr = bytesToHexString(safeData);
-
-        LogRecordEntity entity = new LogRecordEntity();
-        entity.tempId = tempIdGenerator.incrementAndGet(); // 临时 ID，保证 DiffUtil 能区分不同帧
-        entity.frameId = fId;
-        entity.isExtended = fExt;
-        entity.isRtr = false;
-        entity.dlc = fDlc;
-        entity.data = safeData;
-        entity.dataStr = dataStr;
-        entity.timestamp = nowMs;
-        entity.type = "RX";
-        entity.count = curCount;
-        entity.interval = intervalUs;
-        entity.isStale = false;
-        entity.isMerged = mergeModeEnabled;
-        entity.createdAt = nowMs;
-
-        // 全帧入库：被过滤的帧也写数据库（导出/历史可查完整数据），只是不进实时显示
-        enqueueInsert(entity);
-
-        // 信号曲线采样（订阅了该 ID 时提取 DBC 物理值，独立于过滤）
-        // hasDbc=true 时同时预记录原始帧，供曲线页首次订阅时回填历史（历史回看）
-        com.smalleryuan.pcan.dbc.DbcParser.DbcFile dbcFile0 =
-                com.smalleryuan.pcan.dbc.DbcHolder.get();
-        boolean hasDbcDef = dbcFile0 != null && dbcFile0.find(fId) != null;
-        com.smalleryuan.pcan.curve.CurveDataHub.getInstance()
-                .onFrame(fId, safeData, fDlc, nowMs, hasDbcDef);
-
-        // 差异分析统计（独立于过滤，全帧计入）
-        differentialAnalyzer.onFrame(fId, safeData, fDlc);
-
-        // 显示层过滤：实时列表/合并模式/J1939重组/位图弹窗只处理通过过滤的帧
-        if (!passesFilter) return;
-
-        // 合并模式：将更新 post 到 UI 线程，保证 mergedItems 只在 UI 线程访问
-        if (mergeModeEnabled) {
-            final String finalDataStr = dataStr;
-            uiHandler.post(() -> upsertMergedItem(fId, fExt, "RX",
-                    curCount, intervalUs, nowMs, fDlc, safeData, finalDataStr));
-        }
-
-        // 写入非合并模式环形缓冲
-        liveBuffer.add(entity);
-
-        // J1939 处理（勾选J1939时对RX扩展帧生效）：地址表记录 + 本机网络管理 + TP 重组
-        if (showJ1939 && fExt && safeData.length > 0) {
-            com.smalleryuan.pcan.j1939.J1939Decoder.Info jInfo =
-                    com.smalleryuan.pcan.j1939.J1939Decoder.decode(fId);
-            // Address Claimed（PGN 0xEE00）：自动记录 SA → NAME 地址表，并做本机冲突处理
-            if (jInfo.pgn == 0xEE00 && fDlc >= 8) {
-                com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimedInfo claim =
-                        com.smalleryuan.pcan.j1939.J1939Decoder.decodeAddressClaimed(safeData, fDlc);
-                if (claim != null) {
-                    com.smalleryuan.pcan.j1939.J1939Decoder.AddressClaimTable.getInstance()
-                            .put(jInfo.sa, claim.name, nowMs);
-                    // 地址冲突（SA 与本机相同且 NAME 不同）：对端 NAME 更小（优先级高）时
-                    // 本机自动换 128~247 段空闲地址并重新声明
-                    List<CANFrame> newClaim = addressManager.handleClaim(jInfo.sa, claim.name, nowMs);
-                    if (newClaim != null) {
-                        writeJ1939Frames(newClaim, j1939Random.nextInt(
-                                com.smalleryuan.pcan.j1939.AddressManager.RESPONSE_DELAY_MAX_MS));
-                    }
-                }
-            } else if (jInfo.pgn == 0xEA00 && fDlc >= 3) {
-                // Request（PGN 0xEA00）：请求 Address Claimed 且目标为本机/全网 →
-                // 随机 0~150ms 延时后广播本机声明（J1939-21）
-                int reqPgn = (safeData[0] & 0xFF) | (safeData[1] & 0xFF) << 8 | (safeData[2] & 0xFF) << 16;
-                List<CANFrame> claimResp = addressManager.handleRequest(jInfo.pduSpecific, reqPgn);
-                if (claimResp != null) {
-                    writeJ1939Frames(claimResp, j1939Random.nextInt(
-                            com.smalleryuan.pcan.j1939.AddressManager.RESPONSE_DELAY_MAX_MS));
-                }
-            }
-            // DM1/DM2：喂入故障码监控（活跃 + 历史）
-            if (jInfo.pgn == 0xFECA) {
-                dm1Monitor.feed(fId, safeData, fDlc, nowMs);
-            } else if (jInfo.pgn == 0xFECB) {
-                dm2History.feed(fId, safeData, fDlc, nowMs);
-            }
-            com.smalleryuan.pcan.j1939.J1939Decoder.Completed tpDone =
-                    tpAssembler.feed(fId, safeData, fDlc, nowMs);
-            // TP.CM 流控（CTS/EOM/Abort）同时驱动发送侧状态机（SendActivity RTS 会话）
-            if (jInfo.pgn == com.smalleryuan.pcan.j1939.J1939Encoder.PGN_TP_CM) {
-                List<CANFrame> senderOut = tpSender.feed(fId, safeData, fDlc, nowMs);
-                if (senderOut != null && !senderOut.isEmpty()) {
-                    writeJ1939Frames(senderOut, 0);
-                }
-            }
-            // RTS 会话自动应答（CTS/EOM）：切到单调度线程串行写出
-            java.util.List<CANFrame> tpResp = tpAssembler.drainResponses();
-            if (!tpResp.isEmpty()) {
-                final List<CANFrame> frames = tpResp;
-                TimerManager.getInstance().executeOnScheduler(() -> {
-                    IPCANDevice dev = PCANDeviceHolder.getInstance().getDevice();
-                    if (dev == null || !dev.isOpened()) return;
-                    for (CANFrame f : frames) dev.write(f);
-                });
-            }
-            if (tpDone != null) {
-                LogRecordEntity tpEntity = new LogRecordEntity();
-                tpEntity.tempId = tempIdGenerator.incrementAndGet();
-                // 展示用合成ID：P=6, DP/PF/PS 取重组后的 PGN
-                tpEntity.frameId = (6 << 26) | ((tpDone.pgn & 0x10000) << 8)
-                        | ((tpDone.pgn & 0xFF00) << 8) | (tpDone.pgn & 0xFF) << 8 | tpDone.sa;
-                tpEntity.isExtended = true;
-                tpEntity.isRtr = false;
-                tpEntity.dlc = tpDone.data.length;
-                tpEntity.data = tpDone.data;
-                tpEntity.dataStr = tpDone.data.length <= 64
-                        ? bytesToHexString(tpDone.data)
-                        : bytesToHexString(java.util.Arrays.copyOf(tpDone.data, 64)) + "...";
-                tpEntity.timestamp = nowMs;
-                tpEntity.type = "RX";
-                tpEntity.count = 1;
-                tpEntity.interval = 0;
-                tpEntity.isStale = false;
-                tpEntity.isMerged = mergeModeEnabled;
-                tpEntity.createdAt = nowMs;
-                if (mergeModeEnabled) {
-                    final LogRecordEntity f = tpEntity;
-                    uiHandler.post(() -> upsertMergedItem(f.frameId, true, "RX",
-                            1, 0, nowMs, f.dlc, f.data, f.dataStr));
-                } else {
-                    liveBuffer.add(tpEntity);
-                }
-            }
-        }
-
-        // 位图弹窗实时刷新（UI操作，必须post到主线程）；弹窗未打开时直接跳过，避免高帧率下消息洪泛
-        if (bitmapDialogActive) {
-            uiHandler.post(() -> refreshBitMapDialogIfNeeded(fId, "RX", safeData, fDlc));
-        }
-    }
-
-    /**
-     * 合并模式：新增或更新聚合条目（仅在 UI 线程调用）
-     * 新帧立即刷新整个列表；已有帧加入节流队列，按 MERGED_REFRESH_INTERVAL_MS 批量刷新
-     */
-    private void upsertMergedItem(int frameId, boolean isExtended, String type,
-                                  int count, long intervalUs, long nowMs,
-                                  int dlc, byte[] data, String dataStr) {
-        String mergedKey = MergedItem.makeKey(frameId, isExtended, type);
-        MergedItem merged = mergedItems.get(mergedKey);
-        boolean isNewItem = (merged == null);
-        if (merged == null) {
-            merged = new MergedItem();
-            merged.frameId = frameId;
-            merged.isExtended = isExtended;
-            merged.type = type;
-            merged.count = 0;
-        }
-        merged.count = count;
-        merged.interval = intervalUs;
-        merged.timestamp = nowMs;
-        merged.dlc = dlc;
-        merged.data = data;
-        merged.dataStr = dataStr != null ? dataStr : bytesToHexString(data != null ? data : new byte[0]);
-        merged.isStale = false;
-        mergedItems.put(mergedKey, merged);
-
-        if (isNewItem) {
-            mergedLiveData.setValue(new java.util.ArrayList<>(mergedItems.values()));
-        } else {
-            pendingMergedUpdates.add(mergedKey);
-            if (!mergedRefreshScheduled) {
-                mergedRefreshScheduled = true;
-                uiHandler.postDelayed(mergedRefreshRunnable, MERGED_REFRESH_INTERVAL_MS);
-            }
-        }
     }
 
     /**
@@ -1663,47 +1423,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 将记录加入插入缓冲，等下一次 flush 时批量写入
-     * 缓冲达到上限时立即触发 flush，防止内存溢出
-     */
-    private void enqueueInsert(LogRecordEntity entity) {
-        synchronized (insertBufferLock) {
-            insertBuffer.add(entity);
-            if (insertBuffer.size() >= INSERT_BUFFER_MAX_SIZE) {
-                final java.util.List<LogRecordEntity> batch = new java.util.ArrayList<>(insertBuffer);
-                insertBuffer.clear();
-                dbExecutor.execute(() -> {
-                    try {
-                        dbHelper.insertAll(batch);
-                    } catch (Exception e) {
-                        Log.e(TAG, "enqueueInsert flush error", e);
-                    }
-                });
-                return;
-            }
-        }
-    }
-
-    /**
-     * 将缓冲中的记录批量写入数据库
-     */
-    private void flushInsertBuffer() {
-        final java.util.List<LogRecordEntity> batch;
-        synchronized (insertBufferLock) {
-            if (insertBuffer.isEmpty()) return;
-            batch = new java.util.ArrayList<>(insertBuffer);
-            insertBuffer.clear();
-        }
-        dbExecutor.execute(() -> {
-            try {
-                dbHelper.insertAll(batch);
-            } catch (Exception e) {
-                Log.e(TAG, "flushInsertBuffer error", e);
-            }
-        });
-    }
-
-    /**
      * 实时刷新位图弹窗（如果有打开）
      */
     private void refreshBitMapDialogIfNeeded(int frameId, String type, byte[] data, int dlc) {
@@ -1711,19 +1430,6 @@ public class MainActivity extends AppCompatActivity {
                 && frameId == trackingFrameId && type.equals(trackingFrameType)) {
             bitMapDialog.refreshData(data, dlc);
         }
-    }
-
-    private static final char[] HEX_CHARS = "0123456789ABCDEF".toCharArray();
-
-    private String bytesToHexString(byte[] bytes) {
-        if (bytes == null || bytes.length == 0) return "";
-        StringBuilder sb = new StringBuilder(bytes.length * 3);
-        for (int i = 0; i < bytes.length; i++) {
-            if (i > 0) sb.append(' ');
-            int v = bytes[i] & 0xFF;
-            sb.append(HEX_CHARS[v >>> 4]).append(HEX_CHARS[v & 0x0F]);
-        }
-        return sb.toString();
     }
 
     @Override

@@ -101,7 +101,7 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 
 ## 后续规划（版本序列）
 
-- **技术债（随版本渐进）**：MainActivity（~1760 行）继续拆分——FilterPanelController 已拆（v1.4.9）、FunctionPanelController 已拆（功能页三面板 J1939 网络/DM 监控/差异分析，含功能页 ScrollView 滚动修复），后续 MonitorRxController（RX 数据编排主链），根包按 device/ui/data 归位
+- **技术债（随版本渐进）**：MainActivity（~1470 行）继续拆分——FilterPanelController 已拆（v1.4.9）、FunctionPanelController 已拆（功能页三面板 + ScrollView 滚动修复）、MonitorRxController 已拆（RX 数据编排主链：帧统计/入库缓冲/合并聚合/J1939 分发，显示层回调接口解耦，TX 共用统计表），根包按 device/ui/data 归位
 - **暂缓**：CAN FD（受经典 CAN 硬件限制，待有 FD 硬件启动）
 - ~~j1939.dbc 导入实测~~（已完成，2026-12）：1.9MB 真实 J1939 全量 DBC（547 报文定义）解析验证通过——544 报文/3809 信号/1858 VAL_ 值表/3618 信号注释/453 报文注释/11 MUX 报文全部正确解析，桌面 JVM 耗时 127ms；dlc=0 Vector 伪报文正确跳过，SG_MUL_VAL_/BA_ 安全忽略；模拟器实测 UI 导入与 EEC1 端到端信号解码（注释+物理值+值表文字）均正常，无需代码修改
 
