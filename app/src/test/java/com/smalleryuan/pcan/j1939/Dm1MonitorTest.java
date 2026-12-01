@@ -138,6 +138,34 @@ public class Dm1MonitorTest {
     }
 
     @Test
+    public void dm2MonitorIsolatedFromDm1() {
+        Dm1Monitor dm2 = new Dm1Monitor(0xFECB);
+        byte[] d1 = new byte[6];
+        d1[0] = 1;
+        System.arraycopy(dtcBytes(100, 0, 1), 0, d1, 2, 4);
+        byte[] d2 = new byte[6];
+        d2[0] = 1;
+        System.arraycopy(dtcBytes(84, 19, 3), 0, d2, 2, 4);
+        // DM2 监控不响应 DM1 帧
+        assertNull(dm2.feed(dm1Id(0x00), d1, 6, 1000));
+        assertEquals(0, dm2.getActiveCount());
+        // DM1 监控不响应 DM2 帧
+        Dm1Monitor dm1 = new Dm1Monitor();
+        assertNull(dm1.feed(0x18FECB00, d2, 6, 1000));
+        assertEquals(0, dm1.getActiveCount());
+        // DM2 帧正常记录
+        assertNotNull(dm2.feed(0x18FECB00, d2, 6, 1000));
+        assertEquals(1, dm2.getActiveCount());
+        assertEquals(84, dm2.getSnapshot().get(0).record.spn);
+        // 空 DM2 清空该来源历史
+        byte[] empty = new byte[]{0, 0, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, 0, 0, 0};
+        List<Dm1Monitor.DtcWithSource> changed = dm2.feed(0x18FECB00, empty, 8, 2000);
+        assertNotNull(changed);
+        assertEquals(1, changed.size());
+        assertEquals(0, dm2.getActiveCount());
+    }
+
+    @Test
     public void clear() {
         Dm1Monitor m = new Dm1Monitor();
         byte[] d = new byte[6];

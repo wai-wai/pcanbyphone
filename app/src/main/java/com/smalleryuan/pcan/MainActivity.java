@@ -114,12 +114,16 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvJ1939Devices;
     private final java.util.Random j1939Random = new java.util.Random();
 
-    // DM1 活跃故障码实时监控（PGN 0xFECA）
+    // DM1 活跃故障码实时监控（PGN 0xFECA）+ DM2 历史故障码（PGN 0xFECB）
     private final com.smalleryuan.pcan.j1939.Dm1Monitor dm1Monitor =
             new com.smalleryuan.pcan.j1939.Dm1Monitor();
+    private final com.smalleryuan.pcan.j1939.Dm1Monitor dm2History =
+            new com.smalleryuan.pcan.j1939.Dm1Monitor(0xFECB);
     private View dm1MonitorContent;
     private TextView tvDm1Summary;
     private TextView tvDm1List;
+    private TextView tvDm2Summary;
+    private TextView tvDm2List;
 
     private static final int REQ_PICK_DBC = 1001;
     private static final String DBC_PREFS = "dbc";
@@ -249,7 +253,7 @@ public class MainActivity extends AppCompatActivity {
             if (functionPage != null && functionPage.getVisibility() == View.VISIBLE
                     && dm1MonitorContent != null
                     && dm1MonitorContent.getVisibility() == View.VISIBLE) {
-                refreshDm1List();
+                refreshDmList();
             }
             uiHandler.postDelayed(this, UI_REFRESH_INTERVAL_MS);
         }
@@ -989,12 +993,16 @@ public class MainActivity extends AppCompatActivity {
         dm1MonitorContent = functionPage.findViewById(R.id.dm1_monitor_content);
         tvDm1Summary = functionPage.findViewById(R.id.tv_dm1_summary);
         tvDm1List = functionPage.findViewById(R.id.tv_dm1_list);
+        tvDm2Summary = functionPage.findViewById(R.id.tv_dm2_summary);
+        tvDm2List = functionPage.findViewById(R.id.tv_dm2_list);
         Button btnDm1Monitor = functionPage.findViewById(R.id.btn_dm1_monitor);
         btnDm1Monitor.setOnClickListener(v -> {
             boolean show = dm1MonitorContent.getVisibility() != View.VISIBLE;
             dm1MonitorContent.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) refreshDm1List();
+            if (show) refreshDmList();
         });
+        Button btnDm3Clear = functionPage.findViewById(R.id.btn_dm3_clear);
+        btnDm3Clear.setOnClickListener(v -> onDm3ClearClicked());
     }
 
     private void loadJ1939IdentityInputs() {
@@ -1102,17 +1110,25 @@ public class MainActivity extends AppCompatActivity {
         tvJ1939Devices.setText(sb.toString());
     }
 
-    /** 刷新 DM1 活跃故障列表（汇总行 + 多行明细） */
-    private void refreshDm1List() {
+    /** 刷新 DM1/DM2 故障列表（汇总行 + 多行明细） */
+    private void refreshDmList() {
         if (tvDm1Summary == null || tvDm1List == null) return;
-        List<com.smalleryuan.pcan.j1939.Dm1Monitor.DtcWithSource> snap = dm1Monitor.getSnapshot();
-        tvDm1Summary.setText("活跃故障：" + snap.size());
-        if (snap.isEmpty()) {
-            tvDm1List.setText("（无活跃故障）");
-            return;
-        }
         java.text.SimpleDateFormat fmt =
                 new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault());
+        List<com.smalleryuan.pcan.j1939.Dm1Monitor.DtcWithSource> snap = dm1Monitor.getSnapshot();
+        tvDm1Summary.setText("活跃故障：" + snap.size());
+        tvDm1List.setText(formatDmSnapshot(snap, fmt, true));
+        List<com.smalleryuan.pcan.j1939.Dm1Monitor.DtcWithSource> hist = dm2History.getSnapshot();
+        if (tvDm2Summary != null && tvDm2List != null) {
+            tvDm2Summary.setText("历史故障：" + hist.size());
+            tvDm2List.setText(formatDmSnapshot(hist, fmt, false));
+        }
+    }
+
+    /** DM 快照 → 多行明细（dm1 显示活跃样式，dm2 显示历史样式） */
+    private static String formatDmSnapshot(List<com.smalleryuan.pcan.j1939.Dm1Monitor.DtcWithSource> snap,
+                                           java.text.SimpleDateFormat fmt, boolean active) {
+        if (snap.isEmpty()) return active ? "（无活跃故障）" : "（无历史故障）";
         StringBuilder sb = new StringBuilder();
         for (com.smalleryuan.pcan.j1939.Dm1Monitor.DtcWithSource d : snap) {
             String spnName = com.smalleryuan.pcan.j1939.Dm1Monitor.spnName(d.record.spn);
@@ -1123,7 +1139,19 @@ public class MainActivity extends AppCompatActivity {
                     d.record.oc, d.sa,
                     fmt.format(new java.util.Date(d.record.firstSeenMs))));
         }
-        tvDm1List.setText(sb.toString());
+        return sb.toString();
+    }
+
+    /** 清除历史故障：广播 DM3（PGN 0xFECC），目标 ECU 清除其 DM2 记录 */
+    private void onDm3ClearClicked() {
+        List<CANFrame> frames = com.smalleryuan.pcan.j1939.J1939Encoder.buildDm3ClearFrames(
+                6, 0xFF, addressManager.getMySa());
+        if (frames.isEmpty()) {
+            Toast.makeText(this, "DM3 帧生成失败", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        writeJ1939Frames(frames, 0);
+        Toast.makeText(this, "已广播 DM3 清除请求", Toast.LENGTH_SHORT).show();
     }
 
     private void togglePcanPower() {
@@ -1876,9 +1904,11 @@ public class MainActivity extends AppCompatActivity {
                             com.smalleryuan.pcan.j1939.AddressManager.RESPONSE_DELAY_MAX_MS));
                 }
             }
-            // DM1（PGN 0xFECA）：喂入故障码实时监控
+            // DM1/DM2：喂入故障码监控（活跃 + 历史）
             if (jInfo.pgn == 0xFECA) {
                 dm1Monitor.feed(fId, safeData, fDlc, nowMs);
+            } else if (jInfo.pgn == 0xFECB) {
+                dm2History.feed(fId, safeData, fDlc, nowMs);
             }
             com.smalleryuan.pcan.j1939.J1939Decoder.Completed tpDone =
                     tpAssembler.feed(fId, safeData, fDlc, nowMs);

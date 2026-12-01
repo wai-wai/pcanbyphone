@@ -36,6 +36,23 @@ public class J1939EncoderTest {
     }
 
     @Test
+    public void dm3_clear_frames() {
+        // 广播 DM3：PGN=0xFECC，P=6，DA=0xFF，数据 8×0xFF
+        List<CANFrame> frames = J1939Encoder.buildDm3ClearFrames(6, 0xFF, 0x50);
+        assertEquals(1, frames.size());
+        assertEquals(0x18FECC50, frames.get(0).id);
+        assertTrue(frames.get(0).isExtended);
+        assertEquals(8, frames.get(0).dlc);
+        for (byte b : frames.get(0).data) {
+            assertEquals((byte) 0xFF, b);
+        }
+        // PDU2 帧（PF=0xFE≥0xF0）：PS 恒为 PGN 低字节，DA 不体现在 ID 中
+        assertEquals(0x18FECC50, J1939Encoder.buildDm3ClearFrames(6, 0x01, 0x50).get(0).id);
+        // 非法 DA
+        assertTrue(J1939Encoder.buildDm3ClearFrames(6, 0, 0x50).isEmpty());
+    }
+
+    @Test
     public void single_frame() {
         byte[] payload = {0x00, (byte) 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
         List<CANFrame> frames = J1939Encoder.buildFrames(6, 0xFECA, 0xFF, 0xF0, payload);

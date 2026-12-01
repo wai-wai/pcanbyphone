@@ -7,14 +7,27 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * DM1（PGN 0xFECA 活跃故障码）实时监控。纯 Java 可单测。
+ * DM1/DM2 故障码监控。纯 Java 可单测。
  *
+ * targetPgn=0xFECA 监控 DM1 活跃故障，=0xFECB 监控 DM2 历史故障。
  * 按 SA（来源地址）维护活跃 DTC 集合：
- *  - 收到带故障的 DM1 → 记录/更新 DTC（首次时间 + 最后时间 + 最新 OC）
- *  - 收到空 DM1（故障总数 0）→ 清空该来源的全部活跃故障（故障修复）
- *  - 未收到该来源 DM1 的故障保持显示（J1939 要求 DM1 以 1s 周期重发）
+ *  - 收到带故障的 DM1/DM2 → 记录/更新 DTC（首次时间 + 最后时间 + 最新 OC）
+ *  - 收到空 DM1/DM2（故障总数 0）→ 清空该来源的全部记录（DM1=故障修复 / DM2=历史清除）
+ *  - 未收到该来源报文的记录保持显示（J1939 要求 DM1 以 1s 周期重发）
  */
 public final class Dm1Monitor {
+
+    private final int targetPgn;
+
+    /** 默认监控 DM1（PGN 0xFECA） */
+    public Dm1Monitor() {
+        this(0xFECA);
+    }
+
+    /** 指定监控 PGN：0xFECA=DM1 活跃故障，0xFECB=DM2 历史故障 */
+    public Dm1Monitor(int targetPgn) {
+        this.targetPgn = targetPgn;
+    }
 
     /** 常见 SPN 中文描述（查询不到返回空串，UI 显示原始 SPN 号） */
     private static final Map<Integer, String> SPN_NAMES = new HashMap<>();
@@ -117,11 +130,8 @@ public final class Dm1Monitor {
     // SA → (SPN_FMI → 记录)。按 SA 隔离，空 DM1 只清空对应来源
     private final Map<Integer, Map<String, DtcRecord>> sources = new LinkedHashMap<>();
 
-    public Dm1Monitor() {
-    }
-
     /**
-     * 喂入一帧 DM1。仅处理 PGN 0xFECA 且 dlc>=2 的帧。
+     * 喂入一帧 DM1/DM2。仅处理目标 PGN 且 dlc>=2 的帧。
      * @param canId CAN ID（29位）
      * @param data 数据
      * @param dlc 有效长度
@@ -130,7 +140,7 @@ public final class Dm1Monitor {
      */
     public List<DtcWithSource> feed(int canId, byte[] data, int dlc, long nowMs) {
         J1939Decoder.Info info = J1939Decoder.decode(canId);
-        if (info.pgn != 0xFECA || dlc < 2) return null;
+        if (info.pgn != targetPgn || dlc < 2) return null;
         int sa = info.sa;
         Map<String, DtcRecord> active = sources.get(sa);
         if (active == null) {

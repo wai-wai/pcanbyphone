@@ -25,6 +25,7 @@ public final class J1939Encoder {
     public static final int PGN_TP_DT = 0xEB00;
     public static final int PGN_REQUEST = 0xEA00;
     public static final int PGN_ADDRESS_CLAIMED = 0xEE00;
+    public static final int PGN_DM3 = 0xFECC;
     public static final byte TP_CM_BAM = 0x20;
     public static final byte TP_CM_RTS = 0x10;
 
@@ -139,6 +140,20 @@ public final class J1939Encoder {
         List<CANFrame> out = new ArrayList<>();
         if (name == null || name.length != 8) return out;
         out.add(new CANFrame(buildCanId(priority, PGN_ADDRESS_CLAIMED, 0xFF, sa), true, name.clone()));
+        return out;
+    }
+
+    /**
+     * 构造 DM3 诊断数据清除帧（PGN 0xFECC，数据 8×0xFF 占位）。
+     * da=0xFF 广播清除全部 ECU 的 DM2 历史故障，或点对点指定单个 ECU；
+     * 目标 ECU 收到后清除其 DM2 记录并应答。
+     */
+    public static List<CANFrame> buildDm3ClearFrames(int priority, int da, int sa) {
+        List<CANFrame> out = new ArrayList<>();
+        if (da <= 0) return out;
+        byte[] payload = new byte[8];
+        Arrays.fill(payload, (byte) 0xFF);
+        out.add(new CANFrame(buildCanId(priority, PGN_DM3, da, sa), true, payload));
         return out;
     }
 }

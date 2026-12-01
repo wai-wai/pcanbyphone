@@ -870,7 +870,7 @@
                 android:id="@+id/btn_dm1_monitor"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
-                android:text="DM1 故障监控"
+                android:text="故障监控 DM1/DM2"
                 android:textSize="14sp"
                 android:textColor="#ffffff"
                 android:background="@drawable/bg_btn_blue_selector"/>
@@ -909,6 +909,38 @@
                         android:textColor="@color/text_primary"
                         android:fontFamily="monospace"
                         android:text="（无活跃故障）"/>
+
+                    <TextView
+                        android:id="@+id/tv_dm2_summary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="历史故障：0"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary"/>
+
+                    <TextView
+                        android:id="@+id/tv_dm2_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textSize="11sp"
+                        android:textColor="@color/text_primary"
+                        android:fontFamily="monospace"
+                        android:text="（无历史故障）"/>
+
+                    <Button
+                        android:id="@+id/btn_dm3_clear"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="10dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="清除历史故障（DM3 广播）"
+                        android:textSize="12sp"
+                        android:textColor="#ffffff"
+                        android:background="@drawable/bg_btn_green_selector"/>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
