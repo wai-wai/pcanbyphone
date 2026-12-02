@@ -57,8 +57,8 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     private static final int EP_MSG_OUT = 0x02;
     private static final int EP_MSG_IN  = 0x82;
 
-    /** 发送通道固定 0（设备支持 ch0/ch1 双通道接收；ch1 init 必须在 ch0 之后） */
-    private static final int TX_CHANNEL = 0;
+    /** 发送目标通道（默认 0；双通道设备可切 1，设备级状态，UI 经 setTxChannel 设置） */
+    private volatile int txChannel = 0;
 
     // 一次 RX bulkTransfer 最多按 8 帧读（19B×8=152B，设备实测逐帧 URB 上报）
     private static final int RX_FRAMES_PER_READ = 8;
@@ -430,6 +430,10 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     /** 双通道模式是否生效（ch1 init 成功；ZlgCanUsbcanII 专属扩展，不在 IPCANDevice 接口内） */
     public boolean isDualChannel() { return dualChannel; }
 
+    /** 设置发送目标通道（0/1；仅双通道模式下有意义，UI 在发送页切换） */
+    public void setTxChannel(int ch) { txChannel = (ch == 1) ? 1 : 0; }
+    public int getTxChannel() { return txChannel; }
+
     @Override
     public int close() {
         try {
@@ -442,8 +446,8 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         // ResetCAN + Close（ZCANPro 关闭会话实证同序；双通道时 ch1 先于 ch0 关闭）
         if (conn != null && epCmdOut != null && opened) {
             try {
-                byte[] rst = ZlgCommands.buildReset(TX_CHANNEL, false);
-                byte[] cls = ZlgCommands.buildReset(TX_CHANNEL, true);
+                byte[] rst = ZlgCommands.buildReset(txChannel, false);
+                byte[] cls = ZlgCommands.buildReset(txChannel, true);
                 if (dualChannel) {
                     byte[] rst1 = ZlgCommands.buildReset(1, false);
                     byte[] cls1 = ZlgCommands.buildReset(1, true);
@@ -489,7 +493,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     public int write(CANFrame frame) {
         if (!opened || conn == null || epMsgOut == null) { Log.e(TAG, "not opened"); return -1; }
 
-        byte[] pkt = ZlgFrameCodec.encodeTx(frame, TX_CHANNEL);
+        byte[] pkt = ZlgFrameCodec.encodeTx(frame, txChannel);
         int w = conn.bulkTransfer(epMsgOut, pkt, pkt.length, 1000);
         if (w < 0) { Log.e(TAG, "write failed: " + w); return -1; }
 

@@ -84,6 +84,7 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
 
         cbSelectAll = findViewById(R.id.cb_select_all);
         initViews();
+        initTxChannelSpinner();
         initSelectAllListener();
         initJ1939Panel();
 
@@ -128,6 +129,44 @@ public class SendActivity extends AppCompatActivity implements TimerManager.Send
                 TimerManager.getInstance().sendOnce(sendIndex);
             });
         }
+    }
+
+    /**
+     * 发送通道选择（仅 USBCAN-II 双通道模式下显示）：选择写入驱动设备级状态并持久化，
+     * 影响 8 行全部发送（单发/定时）
+     */
+    private void initTxChannelSpinner() {
+        IPCANDevice dev = PCANDeviceHolder.getInstance().getDevice();
+        if (!(dev instanceof com.smalleryuan.pcan.device.ZlgCanUsbcanII)
+                || !((com.smalleryuan.pcan.device.ZlgCanUsbcanII) dev).isDualChannel()) {
+            return;  // 单通道设备：不显示
+        }
+        com.smalleryuan.pcan.device.ZlgCanUsbcanII zlg =
+                (com.smalleryuan.pcan.device.ZlgCanUsbcanII) dev;
+
+        android.widget.TextView label = findViewById(R.id.tv_tx_channel_label);
+        android.widget.Spinner spinner = findViewById(R.id.spn_tx_channel);
+        label.setVisibility(android.view.View.VISIBLE);
+        spinner.setVisibility(android.view.View.VISIBLE);
+
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, new String[]{"通道 0", "通道 1"});
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+
+        android.content.SharedPreferences sp = getSharedPreferences("send_config", MODE_PRIVATE);
+        int saved = sp.getInt("tx_channel", 0);
+        zlg.setTxChannel(saved);
+        spinner.setSelection(saved);
+
+        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent,
+                    android.view.View view, int pos, long id) {
+                zlg.setTxChannel(pos);
+                sp.edit().putInt("tx_channel", pos).apply();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
     }
 
     private void initSelectAllListener() {
