@@ -60,6 +60,9 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     /** 发送目标通道（默认 0；双通道设备可切 1，设备级状态，UI 经 setTxChannel 设置） */
     private volatile int txChannel = 0;
 
+    /** 通道 1 独立波特率 BTR0BTR1 码（-1=跟随 ch0 同码率；UI 经 setCh1BitrateCode 设置，open 前生效） */
+    private volatile int ch1BitrateCode = -1;
+
     // 一次 RX bulkTransfer 最多按 8 帧读（19B×8=152B，设备实测逐帧 URB 上报）
     private static final int RX_FRAMES_PER_READ = 8;
 
@@ -275,9 +278,14 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         if (err != 0) { close(); return -1; }
 
         // 通道 1：可选第二通道（实证 ch1 init 必须在 ch0 之后），失败自动降级单通道
-        dualChannel = (canInit(1, bitrateCode) == 0);
+        // 波特率：独立 ch1BitrateCode（>0）否则跟随 ch0
+        int ch1Btr = ch1BitrateCode > 0 ? ch1BitrateCode : bitrateCode;
+        dualChannel = (canInit(1, ch1Btr) == 0);
         if (dualChannel) {
-            Log.i(TAG, "channel 1 init OK (dual-channel mode)");
+            Log.i(TAG, "channel 1 init OK (dual-channel mode) BTR0BTR1=0x"
+                    + String.format(Locale.US, "%04X", ch1Btr));
+            fileLog("init: ch1 OK btr=0x" + String.format(Locale.US, "%04X", ch1Btr)
+                    + (ch1BitrateCode > 0 ? " (independent)" : " (follow ch0)"));
         } else {
             Log.w(TAG, "channel 1 init failed, degraded to single-channel");
             fileLog("init: ch1 failed, degraded to single-channel");
@@ -286,7 +294,8 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         activeBitrate = bitrateCode;
         opened = true;
         fileLog("open OK: btr=0x" + String.format(Locale.US, "%04X", bitrateCode)
-                + " ch0" + (dualChannel ? "+ch1" : ""));
+                + " ch0" + (dualChannel ? "+ch1(btr=0x"
+                    + String.format(Locale.US, "%04X", ch1Btr) + ")" : ""));
         Log.i(TAG, "=== open OK: BTR0BTR1=0x" + String.format(Locale.US, "%04X", bitrateCode)
                 + " ch0" + (dualChannel ? "+ch1" : "") + " ===");
         return 0;
@@ -433,6 +442,10 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     /** 设置发送目标通道（0/1；仅双通道模式下有意义，UI 在发送页切换） */
     public void setTxChannel(int ch) { txChannel = (ch == 1) ? 1 : 0; }
     public int getTxChannel() { return txChannel; }
+
+    /** 设置通道 1 独立波特率（BTR0BTR1 码；≤0 表示跟随 ch0；open 前设置生效） */
+    public void setCh1BitrateCode(int btr) { ch1BitrateCode = (btr > 0) ? btr : -1; }
+    public int getCh1BitrateCode() { return ch1BitrateCode; }
 
     @Override
     public int close() {

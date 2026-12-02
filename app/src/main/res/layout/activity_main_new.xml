@@ -92,6 +92,23 @@
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_edit_text"
                 android:paddingHorizontal="6dp"/>
+            <TextView
+                android:id="@+id/tv_baudrate_ch1_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="CH1"
+                android:textSize="11sp"
+                android:textColor="@color/text_secondary"
+                android:layout_marginStart="6dp"
+                android:visibility="gone"/>
+            <Spinner
+                android:id="@+id/spinner_baudrate_ch1"
+                android:layout_width="84dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_edit_text"
+                android:paddingHorizontal="6dp"
+                android:visibility="gone"/>
         </LinearLayout>
 
         <!-- 第三行：J1939解析开关 + DBC -->

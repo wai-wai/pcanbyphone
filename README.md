@@ -102,13 +102,15 @@ vivo 等国产系统需开启"开发者选项 → USB 调试（安全设置）"�
 ## 后续规划（版本序列）
 
 - **v1.6.0（当前）**：USBCAN-II（周立功）驱动接入——协议逆向实证闭环（libusbcan.so 静态逆向 + Windows USBPcap 抓包 + ZCANPro 实发交叉验证，见 tools/usbcan_ii_protocol.md）；device/ZlgCanUsbcanII（四端点 0x01/0x81/0x02/0x82，init 序列 波特率→滤波→查询链→StartCAN，与 PCANUSB 同构实现 IPCANDevice，上层零改动）+ ZlgFrameCodec（19B 帧编解码）+ ZlgCommands（命令包构造）+ ZlgRxStream（RX 跨读分帧）；设备选择器/打开链路双类型（VID/PID 分类，切换自动释放旧实例）；真机验证通过（vivo V2055A：init→TX 5 帧→RX 816 帧全链，0x18E8F001 扩展帧 + 0x302 标准帧，帧间隔 98ms）；真机专项修复：FLAG_MUTABLE 权限回执、过期设备对象重取、vivo 端点 type 上报异常按地址兜底、文件诊断日志；167 项单测全过；骨架期仅通道 0，双通道待后续迭代
-- **v1.6.1（当前）**：USBCAN-II 双通道支持（见 Release v1.6.1 条目）；暂余：波特率 14 档 BTR 真机全档验证、导出格式携带通道信息
+- **v1.6.1**：USBCAN-II 双通道支持（见 Release v1.6.1 条目）
+- **v1.6.2（当前）**：导出通道信息（GVRET Bus 列）+ CH1 独立波特率（见 Release v1.6.2 条目）；暂余：波特率 14 档 BTR 真机全档验证
 - **技术债（随版本渐进）**：MainActivity（~1470 行）已拆分 FilterPanelController（v1.4.9）、FunctionPanelController（功能页三面板 + ScrollView 滚动修复）、MonitorRxController（RX 数据编排主链）；根包已按 device/ui/data 归位（device: 驱动与定时发送 9 类，data: 存储 3 类，ui: 界面 6 类，测试同步移位）
 - **暂缓**：CAN FD（受经典 CAN 硬件限制，待有 FD 硬件启动）
 - ~~j1939.dbc 导入实测~~（已完成，2026-12）：1.9MB 真实 J1939 全量 DBC（547 报文定义）解析验证通过——544 报文/3809 信号/1858 VAL_ 值表/3618 信号注释/453 报文注释/11 MUX 报文全部正确解析，桌面 JVM 耗时 127ms；dlc=0 Vector 伪报文正确跳过，SG_MUL_VAL_/BA_ 安全忽略；模拟器实测 UI 导入与 EEC1 端到端信号解码（注释+物理值+值表文字）均正常，无需代码修改
 
 ## Release
 
+- [v1.6.2](release/PCAN-USB-v1.6.2.apk)：导出通道信息 + CH1 独立波特率——① 导出：GVRET CSV 的 Bus 列承载通道号（标准 GVRET 语义为总线号，SavvyCAN 兼容），导入回放按 Bus 列还原通道；.trc V1.1 规范无通道概念恒 0（已文档化）；DBHelper/LogManagerController 导出链路同步透传；② CH1 独立波特率：ZlgCanUsbcanII 新增 ch1BitrateCode（默认跟随 ch0），主界面 ZLG USBCAN-II 在线时显示 CH1 波特率下拉（14 档全档，与 PCAN_BAUD_* 同表），open 前写入驱动，诊断日志记录 ch1 实际 BTR 码及来源（independent/follow）；③ BTR 表桌面验证：14 档 PCAN_BAUD_* 与 ZLG SJA1000 兼容 BTR 交叉验证（500K=0x001C 实证一致），新增 TPCANBaudrateTest；新增 6 项单测共 176 项全过
 - [v1.6.1](release/PCAN-USB-v1.6.1.apk)：USBCAN-II 双通道支持——① 驱动层：open 时 ch0→ch1 顺序 init（实证 ch1 必须在 ch0 之后），ch1 失败自动降级单通道，close 双通道对称 reset；RX 帧来源通道（flags bit4-5）写入 CANFrame.channel；② 显示层：RX 统计 key 按 ID+通道分离，合并模式同 ID 双通道分行聚合，ID 列 ch1 帧显示 ·C1 标记，channel 入库（Room v6→v7 迁移，历史保留）；③ 发送通道：发送页"发送通道"下拉（通道0/1，仅双通道时显示，SharedPreferences 持久化），单发/定时/J1939 自动应答全部跟随；真机验证（vivo V2055A）：ch0+ch1 六条 init 命令全部应答（10:03:49 日志 open OK ch0+ch1），RX 3498 帧双通道均衡（0x15A/0x15A·C1、0x408/0x408·C1 同 ID 分行，帧间隔 ~110ms）；新增 4 项单测共 170 项全过
 - [v1.6.0](release/PCAN-USB-v1.6.0.apk)：USBCAN-II（周立功）驱动接入——新增第二 CAN 适配器支持（VID 0x0471 PID 0x1200）：明文协议直驱（libusbcan.so 逆向 + USBPcap 抓包实证，`12 <cmd> <len> <data>` 命令通道 + 19B 帧流，flags=ch<<4|dlc|ext、ID 统一 <<3、acc_mask=0xFFFFFFFF 全通过），ZlgCanUsbcanII/ZlgFrameCodec/ZlgCommands/ZlgRxStream 四个新类，设备选择器/打开链路双类型自动识别，上层监控/发送/DBC 解析零改动复用；真机实测 init→TX→RX 全链（RX 816 帧含扩展/标准帧）；真机专项修复 FLAG_MUTABLE/过期设备对象/vivo 端点 type 异常兜底/文件诊断日志；新增 27 项单测共 167 项全过；注意 USBCAN-II 需独立供电 OTG HUB（功耗大于手机 OTG 直供）
 - [v1.5.1](release/PCAN-USB-v1.5.1.apk)：技术债专项（无功能变更）——功能页三面板拆分 FunctionPanelController（J1939 网络管理/DM1-DM2 监控/差异分析，FrameWriter 回调解耦发送），修复三面板全展开时内容超高不可滚动（包进 ScrollView，标题固定）；RX 数据编排主链拆分 MonitorRxController（帧统计 RX 全程平均/TX 单次间隔、数据库批量入库缓冲、合并模式聚合+节流刷新、J1939 分发全链，显示层回调接口解耦，TX 共用统计表），MainActivity 1990→1469 行；移除 CurveDataHub 调试日志（JVM 单测 android.util.Log 未 mock 致 5 项失败）；根包按 device/ui/data 归位 18 类（device: 驱动与定时发送，data: 存储，ui: 界面），AndroidManifest Activity 路径同步更新，测试与被测类同包移位，根包 com.smalleryuan.pcan 清空；新增 16 项单测共 140 项全过；模拟器实测 RX 链路/合并聚合/清空/功能页滚动/归位后冒烟均正常

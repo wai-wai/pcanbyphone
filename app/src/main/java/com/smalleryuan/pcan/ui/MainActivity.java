@@ -79,6 +79,9 @@ public class MainActivity extends AppCompatActivity {
     // 与 PCAN Basic API 的 PCAN_BAUD_* 常量严格对齐（顺序从高频到低频）
     private String[] baudrates = {"1M", "800K", "500K", "250K", "125K", "100K", "95K", "83K", "50K", "47K", "33K", "20K", "10K", "5K"};
     private int[] baudrateValues = {1000000, 800000, 500000, 250000, 125000, 100000, 95238, 83333, 50000, 47619, 33333, 20000, 10000, 5000};
+    // CH1 独立波特率（仅 ZLG USBCAN-II 双通道显示；默认与 CH0 同 500K，open 前写入驱动）
+    private Spinner spinnerBaudrateCh1;
+    private volatile int ch1BaudIdx = 2; // 500K
     private boolean isPcanOpened = false;
 
     private View txIndicator;
@@ -515,7 +518,9 @@ public class MainActivity extends AppCompatActivity {
     
     private void updateDeviceStatus() {
         if (vDeviceStatus == null || tvDeviceStatus == null) return;
-        
+
+        updateCh1SpinnerVisibility();
+
         if (deviceConnected && detectedDevice != null) {
             vDeviceStatus.setBackgroundResource(R.drawable.device_status_connected);
             String type = PCANDeviceHolder.typeLabel(PCANDeviceHolder.detectType(detectedDevice));
@@ -611,6 +616,19 @@ public class MainActivity extends AppCompatActivity {
         baudAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinnerBaudrate.setAdapter(baudAdapter);
         spinnerBaudrate.setSelection(2); // 500K
+
+        // CH1 独立波特率（ZLG USBCAN-II 双通道专用，设备在线时才显示）
+        spinnerBaudrateCh1 = findViewById(R.id.spinner_baudrate_ch1);
+        spinnerBaudrateCh1.setAdapter(baudAdapter);
+        spinnerBaudrateCh1.setSelection(2); // 默认与 CH0 相同 500K
+        spinnerBaudrateCh1.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                ch1BaudIdx = pos;
+            }
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
 
         btnPcanPower.setOnClickListener(v -> togglePcanPower());
 
@@ -1041,6 +1059,14 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 int btr0btr1 = calculateBTR0BTR1(baudrateHz);
+                // ZLG 双通道：CH1 独立波特率（open 前写入驱动；与 CH0 同值时等价于跟随）
+                if (device instanceof com.smalleryuan.pcan.device.ZlgCanUsbcanII) {
+                    int idx = ch1BaudIdx;
+                    if (idx >= 0 && idx < baudrateValues.length) {
+                        ((com.smalleryuan.pcan.device.ZlgCanUsbcanII) device)
+                                .setCh1BitrateCode(calculateBTR0BTR1(baudrateValues[idx]));
+                    }
+                }
                 int result = device.open(usbDevice, btr0btr1);
                 if (result != 0) {
                     // 失败路径：关闭释放资源
@@ -1149,11 +1175,26 @@ public class MainActivity extends AppCompatActivity {
             btnPcanPower.setText("关闭");
             btnPcanPower.setBackgroundResource(R.drawable.bg_btn_red);
             spinnerBaudrate.setEnabled(false);
+            if (spinnerBaudrateCh1 != null) spinnerBaudrateCh1.setEnabled(false);
         } else {
             btnPcanPower.setText("打开");
             btnPcanPower.setBackgroundResource(R.drawable.bg_btn_green);
             spinnerBaudrate.setEnabled(true);
+            if (spinnerBaudrateCh1 != null) spinnerBaudrateCh1.setEnabled(true);
         }
+    }
+
+    /** CH1 波特率仅 ZLG USBCAN-II 在线时显示（PCAN-USB 单通道无此概念） */
+    private void updateCh1SpinnerVisibility() {
+        if (spinnerBaudrateCh1 == null) return;
+        UsbDevice sel = PCANDeviceHolder.getInstance().getSelectedDevice();
+        if (sel == null) sel = detectedDevice;
+        boolean zlg = sel != null
+                && PCANDeviceHolder.detectType(sel) == PCANDeviceHolder.TYPE_ZLG_USBCAN_II;
+        View label = findViewById(R.id.tv_baudrate_ch1_label);
+        int vis = zlg ? View.VISIBLE : View.GONE;
+        spinnerBaudrateCh1.setVisibility(vis);
+        if (label != null) label.setVisibility(vis);
     }
 
     private void showDebugPage() {
