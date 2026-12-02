@@ -94,12 +94,26 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     private static final String ACTION_PERM =
         "com.smalleryuan.pcan.USB_PERM";
 
+    // 文件日志：vivo 手机 shell logcat 读不到 App 日志（ROM 隔离），
+    // 关键节点写私有文件，debug 包经 run-as 读取
+    private void fileLog(String msg) {
+        try {
+            java.io.File f = new java.io.File(ctx.getFilesDir(), "zlg_diag.log");
+            java.io.FileWriter w = new java.io.FileWriter(f, true);
+            w.write(new java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+                    .format(new java.util.Date()) + " " + msg + "\n");
+            w.close();
+        } catch (Exception ignored) {}
+    }
+
     private final BroadcastReceiver rcv = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
             String a = intent.getAction();
             if (ACTION_PERM.equals(a)) {
                 UsbDevice d = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                 boolean g = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                fileLog("perm result: device=" + (d == null ? "NULL" : d.getDeviceName())
+                        + " granted=" + g);
                 Log.i(TAG, "USB perm " + (d == null ? "?" : d.getDeviceName()) + ": " + g);
                 synchronized (permLock) {
                     permDev = d;
@@ -108,6 +122,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
                 }
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(a)) {
                 UsbDevice d = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                fileLog("device detached: " + (d == null ? "?" : d.getDeviceName()));
                 if (d != null && opened) {
                     Log.i(TAG, "device detached");
                     close();
@@ -164,22 +179,34 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     public boolean requestPermission(UsbDevice dev) {
         if (um == null || dev == null) return false;
         if (um.hasPermission(dev)) return true;
-        int flags = (android.os.Build.VERSION.SDK_INT >= 23)
-                ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
-                : PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent pi = PendingIntent.getBroadcast(ctx, 0,
-                new Intent(ACTION_PERM), flags);
+        // Android 12+（API 31）必须 FLAG_MUTABLE：系统需向 intent 附加 EXTRA_DEVICE/
+        // EXTRA_PERMISSION_GRANTED，IMMUTABLE 会导致系统直接拒绝且无交互对话框
+        int flags;
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            flags = PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        } else if (android.os.Build.VERSION.SDK_INT >= 23) {
+            flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        } else {
+            flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        }
+        // 显式 package 避免隐式广播在 Android 14 上被拒
+        Intent permIntent = new Intent(ACTION_PERM).setPackage(ctx.getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(ctx, 0, permIntent, flags);
         synchronized (permLock) {
             permDev = null;
             permResult = false;
             um.requestPermission(dev, pi);
+            fileLog("requestPermission sent: " + dev.getDeviceName()
+                    + " vid=0x" + String.format(Locale.US, "%04X", dev.getVendorId())
+                    + " pid=0x" + String.format(Locale.US, "%04X", dev.getProductId()));
             long dl = System.currentTimeMillis() + 5000;
             while (permDev == null) {
                 long rem = dl - System.currentTimeMillis();
-                if (rem <= 0) { Log.w(TAG, "perm timeout"); return false; }
+                if (rem <= 0) { Log.w(TAG, "perm timeout"); fileLog("perm WAIT TIMEOUT (no broadcast in 5s)"); return false; }
                 try { permLock.wait(rem); } catch (InterruptedException e) { return false; }
             }
         }
+        fileLog("requestPermission done: granted=" + permResult);
         return permResult;
     }
 
@@ -203,10 +230,27 @@ public class ZlgCanUsbcanII implements IPCANDevice {
                 + " pid=0x" + String.format(Locale.US, "%04X", dev.getProductId()));
 
         conn = um.openDevice(dev);
-        if (conn == null) { Log.e(TAG, "open failed"); return -1; }
+        if (conn == null) { Log.e(TAG, "open failed"); fileLog("openDevice returned null"); return -1; }
 
         usbIface = findIface(dev);
         if (usbIface == null) {
+            // 诊断：dump 设备全部接口与端点布局，定位端点发现失败原因
+            StringBuilder sb = new StringBuilder("ifaces=").append(dev.getInterfaceCount()).append(" [");
+            for (int i = 0; i < dev.getInterfaceCount(); i++) {
+                UsbInterface itf = dev.getInterface(i);
+                sb.append("ifc").append(i).append("(cls=").append(itf.getInterfaceClass())
+                        .append(",eps=");
+                for (int j = 0; j < itf.getEndpointCount(); j++) {
+                    UsbEndpoint ep = itf.getEndpoint(j);
+                    // t: 0=control 1=iso 2=bulk 3=int；dir: 0=out 1=in
+                    sb.append(String.format(Locale.US, "%02x(t%d,d%d)", ep.getAddress(),
+                            ep.getType(), ep.getDirection())).append('/');
+                }
+                sb.append(") ");
+            }
+            sb.append(']');
+            Log.e(TAG, sb.toString());
+            fileLog("ENDPOINT DUMP: " + sb);
             Log.e(TAG, "bulk endpoints not found on any interface");
             conn.close(); conn = null; return -1;
         }
@@ -214,10 +258,10 @@ public class ZlgCanUsbcanII implements IPCANDevice {
             Log.e(TAG, "claim failed"); conn.close(); conn = null; return -1;
         }
 
-        epCmdOut = findEp(usbIface, EP_CMD_OUT);
-        epCmdIn  = findEp(usbIface, EP_CMD_IN);
-        epMsgOut = findEp(usbIface, EP_MSG_OUT);
-        epMsgIn  = findEp(usbIface, EP_MSG_IN);
+        epCmdOut = findEpByAddr(usbIface, EP_CMD_OUT);
+        epCmdIn  = findEpByAddr(usbIface, EP_CMD_IN);
+        epMsgOut = findEpByAddr(usbIface, EP_MSG_OUT);
+        epMsgIn  = findEpByAddr(usbIface, EP_MSG_IN);
         if (epCmdOut == null || epCmdIn == null || epMsgOut == null || epMsgIn == null) {
             Log.e(TAG, "missing endpoint");
             close(); return -1;
@@ -228,6 +272,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
 
         activeBitrate = bitrateCode;
         opened = true;
+        fileLog("open OK: btr=0x" + String.format(Locale.US, "%04X", bitrateCode) + " ch" + CHANNEL);
         Log.i(TAG, "=== open OK: BTR0BTR1=0x" + String.format(Locale.US, "%04X", bitrateCode)
                 + " ch" + CHANNEL + " ===");
         return 0;
@@ -243,6 +288,24 @@ public class ZlgCanUsbcanII implements IPCANDevice {
                     && findEp(itf, EP_MSG_IN) != null;
             if (hasAll) return itf;
         }
+        // 严格匹配（地址+type=BULK）失败：部分 ROM 在设备枚举异常时上报端点 type
+        // 不准确，降级为仅按地址匹配（四端点地址唯一确定方向），type 异常记入诊断日志
+        for (int i = 0; i < dev.getInterfaceCount(); i++) {
+            UsbInterface itf = dev.getInterface(i);
+            UsbEndpoint c1 = findEpByAddr(itf, EP_CMD_OUT);
+            UsbEndpoint c2 = findEpByAddr(itf, EP_CMD_IN);
+            UsbEndpoint m1 = findEpByAddr(itf, EP_MSG_OUT);
+            UsbEndpoint m2 = findEpByAddr(itf, EP_MSG_IN);
+            if (c1 != null && c2 != null && m1 != null && m2 != null) {
+                StringBuilder sb = new StringBuilder("type-relaxed endpoint match: ");
+                UsbEndpoint[] eps = {c1, c2, m1, m2};
+                for (UsbEndpoint ep : eps) {
+                    sb.append(String.format(Locale.US, "%02x(t%d)", ep.getAddress(), ep.getType())).append(' ');
+                }
+                fileLog(sb.toString());
+                return itf;
+            }
+        }
         return null;
     }
 
@@ -252,6 +315,14 @@ public class ZlgCanUsbcanII implements IPCANDevice {
             if (ep.getAddress() == addr && ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
                 return ep;
             }
+        }
+        return null;
+    }
+
+    private UsbEndpoint findEpByAddr(UsbInterface iface, int addr) {
+        for (int i = 0; i < iface.getEndpointCount(); i++) {
+            UsbEndpoint ep = iface.getEndpoint(i);
+            if (ep.getAddress() == addr) return ep;
         }
         return null;
     }
@@ -269,13 +340,15 @@ public class ZlgCanUsbcanII implements IPCANDevice {
 
         // 1. 波特率
         byte[] p = sendCmd(ZlgCommands.buildBaud(CHANNEL, btr0, btr1), ZlgCommands.CMD_BAUD, 1000);
-        if (p == null) { Log.e(TAG, "baud cmd no/invalid response"); return -1; }
+        if (p == null) { Log.e(TAG, "baud cmd no/invalid response"); fileLog("init: cmd 0x03 BAUD no response"); return -1; }
+        fileLog("init: cmd 0x03 BAUD ok, resp len=" + p.length);
 
         // 2. 验收滤波：acc_code=0 + acc_mask=0xFFFFFFFF 全通过
         p = sendCmd(ZlgCommands.buildFilter(CHANNEL,
                 ZlgCommands.ACC_CODE_ALL, ZlgCommands.ACC_MASK_ALL),
                 ZlgCommands.CMD_FILTER, 1000);
-        if (p == null) { Log.e(TAG, "filter cmd no/invalid response"); return -1; }
+        if (p == null) { Log.e(TAG, "filter cmd no/invalid response"); fileLog("init: cmd 0x04 FILTER no response"); return -1; }
+        fileLog("init: cmd 0x04 FILTER ok, resp len=" + p.length);
 
         // 3. 查询链（信息类，保持与 ZCANPro 同序；失败不阻断）
         int[] queries = {ZlgCommands.CMD_INFO, ZlgCommands.CMD_STATUS,
@@ -287,7 +360,8 @@ public class ZlgCanUsbcanII implements IPCANDevice {
 
         // 4. StartCAN
         p = sendCmd(ZlgCommands.buildStart(CHANNEL), ZlgCommands.CMD_START, 1000);
-        if (p == null) { Log.e(TAG, "start cmd no/invalid response"); return -1; }
+        if (p == null) { Log.e(TAG, "start cmd no/invalid response"); fileLog("init: cmd 0x0E START no response"); return -1; }
+        fileLog("init: cmd 0x0E START ok, resp len=" + p.length);
 
         // 清空 RX 端点残留
         drain(epMsgIn, 50);

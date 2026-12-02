@@ -282,11 +282,19 @@ public class PCANUSB implements IPCANDevice {
     public boolean requestPermission(UsbDevice dev) {
         if (um == null || dev == null) return false;
         if (um.hasPermission(dev)) return true;
-        int flags = (android.os.Build.VERSION.SDK_INT >= 23)
-                ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
-                : PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent pi = PendingIntent.getBroadcast(ctx, 0,
-                new Intent(ACTION_PERM), flags);
+        // Android 12+（API 31）必须 FLAG_MUTABLE：系统需向 intent 附加 EXTRA_DEVICE/
+        // EXTRA_PERMISSION_GRANTED，IMMUTABLE 会导致系统直接拒绝且无交互对话框
+        int flags;
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            flags = PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        } else if (android.os.Build.VERSION.SDK_INT >= 23) {
+            flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        } else {
+            flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        }
+        // 显式 package 避免隐式广播在 Android 14 上被拒
+        Intent permIntent = new Intent(ACTION_PERM).setPackage(ctx.getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(ctx, 0, permIntent, flags);
         synchronized (permLock) {
             permDev = null;
             permResult = false;

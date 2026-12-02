@@ -59,6 +59,7 @@ import com.smalleryuan.pcan.R;
 public class MainActivity extends AppCompatActivity {
 
     private static final String TAG = "PCAN-Main";
+    private static final String TAG_SCAN = "USB-Scan";
 
     // 数据更新监听接口（用于BitMapDialog实时刷新）
     public interface DataUpdateListener {
@@ -471,6 +472,21 @@ public class MainActivity extends AppCompatActivity {
         }, 0, DEVICE_SCAN_INTERVAL_MS);
     }
 
+    /** 按 VID/PID 从 UsbManager 取当前在线的最新设备对象（防旧 devnum 对象过期） */
+    private UsbDevice findFreshDevice(int vid, int pid) {
+        android.hardware.usb.UsbManager um =
+                (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
+        if (um == null) return null;
+        HashMap<String, UsbDevice> m = um.getDeviceList();
+        if (m == null) return null;
+        for (UsbDevice d : m.values()) {
+            if (d.getVendorId() == vid && d.getProductId() == pid) {
+                return d;
+            }
+        }
+        return null;
+    }
+
     /** 扫描全部支持设备（PCAN-USB + USBCAN-II，按 VID/PID 识别） */
     private java.util.List<UsbDevice> scanSupportedDevices() {
         java.util.List<UsbDevice> out = new ArrayList<>();
@@ -479,11 +495,20 @@ public class MainActivity extends AppCompatActivity {
         if (um == null) return out;
         HashMap<String, UsbDevice> m = um.getDeviceList();
         if (m != null) {
+            StringBuilder sb = new StringBuilder();
             for (UsbDevice d : m.values()) {
-                if (PCANDeviceHolder.detectType(d) != PCANDeviceHolder.TYPE_UNKNOWN) {
+                int t = PCANDeviceHolder.detectType(d);
+                if (sb.length() > 0) sb.append(" | ");
+                sb.append(d.getDeviceName())
+                  .append(" vid=0x").append(String.format(java.util.Locale.US, "%04X", d.getVendorId()))
+                  .append(" pid=0x").append(String.format(java.util.Locale.US, "%04X", d.getProductId()))
+                  .append(" type=").append(t);
+                if (t != PCANDeviceHolder.TYPE_UNKNOWN) {
                     out.add(d);
                 }
             }
+            // 诊断：全量 host 设备列表（含未支持设备），定位"插上没反应"
+            Log.i(TAG_SCAN, sb.length() > 0 ? sb.toString() : "no usb host devices");
         }
         return out;
     }
@@ -963,6 +988,17 @@ public class MainActivity extends AppCompatActivity {
                     List<UsbDevice> devices = scanSupportedDevices();
                     if (!devices.isEmpty()) {
                         usbDevice = devices.get(0);
+                    }
+                }
+
+                // 关键：preferDevice 可能是过期对象（设备闪断重枚举后 devnum 变化，
+                // openDevice 抛 "does not exist or is restricted"），必须按 VID/PID
+                // 从 UsbManager 重新获取当前在线的最新对象
+                if (usbDevice != null) {
+                    UsbDevice fresh = findFreshDevice(
+                            usbDevice.getVendorId(), usbDevice.getProductId());
+                    if (fresh != null) {
+                        usbDevice = fresh;
                     }
                 }
 
