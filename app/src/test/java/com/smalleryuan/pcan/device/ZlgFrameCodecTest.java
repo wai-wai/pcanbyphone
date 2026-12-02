@@ -83,6 +83,30 @@ public class ZlgFrameCodecTest {
         assertEquals("00 FF EC FE 00 FF FF FF", hex(f.data, 0, 8));
         assertEquals(0x5256A0L * ZlgFrameCodec.TICK_US, f.timestampUs);
         assertEquals(1, ZlgFrameCodec.channelOf(rx[6] & 0xFF));
+        // 双通道支持：RX 帧来源通道写入 CANFrame.channel
+        assertEquals(1, f.channel);
+    }
+
+    @Test
+    public void decodeRx_channelField_ch0AndCh1() {
+        byte[] rx = new byte[19];
+        rx[6] = 0x08;  // ch0 dlc8
+        CANFrame f0 = ZlgFrameCodec.decodeRx(rx, 0);
+        assertEquals(0, f0.channel);
+
+        rx[6] = 0x18;  // ch1 dlc8
+        CANFrame f1 = ZlgFrameCodec.decodeRx(rx, 0);
+        assertEquals(1, f1.channel);
+    }
+
+    @Test
+    public void canFrame_channel_copyPreserved() {
+        CANFrame f = empiricalExtFrame();
+        f.channel = 1;
+        CANFrame c = f.copy();
+        assertEquals(1, c.channel);
+        CANFrame d = new CANFrame();
+        assertEquals(0, d.channel);  // 默认 0（单通道设备不受影响）
     }
 
     @Test

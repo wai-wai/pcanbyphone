@@ -40,7 +40,8 @@ import com.smalleryuan.pcan.device.ZlgFrameCodec;
  *   03 波特率 → 04 滤波（acc_code=0 acc_mask=0xFFFFFFFF 全通过）
  *   → 01/12/13/14/15 查询链 → 0e StartCAN
  *
- * 骨架版范围：单通道（ch0）；双通道/滤波定制留待 v1.6.x 后续迭代。
+ * 双通道：open 时 ch0→ch1 顺序 init（实证 ch1 必须在 ch0 之后），ch1 失败自动
+ * 降级单通道；RX 帧来源通道写入 CANFrame.channel（flags bit4-5），发送固定 ch0。
  * 上层通过 IPCANDevice 接口使用，与 PCANUSB 完全同构，MonitorRxController 零改动。
  */
 public class ZlgCanUsbcanII implements IPCANDevice {
@@ -56,8 +57,8 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     private static final int EP_MSG_OUT = 0x02;
     private static final int EP_MSG_IN  = 0x82;
 
-    /** 骨架版固定使用通道 0（设备支持 ch0/ch1，ch1 init 必须在 ch0 之后） */
-    private static final int CHANNEL = 0;
+    /** 发送通道固定 0（设备支持 ch0/ch1 双通道接收；ch1 init 必须在 ch0 之后） */
+    private static final int TX_CHANNEL = 0;
 
     // 一次 RX bulkTransfer 最多按 8 帧读（19B×8=152B，设备实测逐帧 URB 上报）
     private static final int RX_FRAMES_PER_READ = 8;
@@ -67,6 +68,8 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     private UsbEndpoint epCmdOut, epCmdIn, epMsgOut, epMsgIn;
     private boolean opened;
     private int activeBitrate;
+    /** 双通道模式（ch1 init 成功为 true；ch1 失败自动降级单通道） */
+    private volatile boolean dualChannel;
 
     // RX 帧队列: USB 一次 bulkTransfer 可能返回多帧, 解码后入队, 由 read() 逐帧消费
     private final LinkedList<CANFrame> rxQueue = new LinkedList<>();
@@ -267,14 +270,25 @@ public class ZlgCanUsbcanII implements IPCANDevice {
             close(); return -1;
         }
 
-        int err = canInit(bitrateCode);
+        // 通道 0：主通道，失败整体失败
+        int err = canInit(0, bitrateCode);
         if (err != 0) { close(); return -1; }
+
+        // 通道 1：可选第二通道（实证 ch1 init 必须在 ch0 之后），失败自动降级单通道
+        dualChannel = (canInit(1, bitrateCode) == 0);
+        if (dualChannel) {
+            Log.i(TAG, "channel 1 init OK (dual-channel mode)");
+        } else {
+            Log.w(TAG, "channel 1 init failed, degraded to single-channel");
+            fileLog("init: ch1 failed, degraded to single-channel");
+        }
 
         activeBitrate = bitrateCode;
         opened = true;
-        fileLog("open OK: btr=0x" + String.format(Locale.US, "%04X", bitrateCode) + " ch" + CHANNEL);
+        fileLog("open OK: btr=0x" + String.format(Locale.US, "%04X", bitrateCode)
+                + " ch0" + (dualChannel ? "+ch1" : ""));
         Log.i(TAG, "=== open OK: BTR0BTR1=0x" + String.format(Locale.US, "%04X", bitrateCode)
-                + " ch" + CHANNEL + " ===");
+                + " ch0" + (dualChannel ? "+ch1" : "") + " ===");
         return 0;
     }
 
@@ -330,41 +344,42 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     /**
      * init 序列（user_run2.pcap 双通道实证同序）：
      * 03 波特率 → 04 滤波 → 01/12/13/14/15 查询链 → 0e StartCAN
+     * @param ch 通道号（命令参数 ch<<4；ch1 必须在 ch0 之后调用）
      */
-    private int canInit(int bitrateCode) {
+    private int canInit(int ch, int bitrateCode) {
         // SJA1000 打包：code = BTR0<<8 | BTR1（500K code=0x001C → 00 1c 与 ZLG 实证一致）
         int btr0 = (bitrateCode >>> 8) & 0xFF;
         int btr1 = bitrateCode & 0xFF;
         Log.i(TAG, "BTR0=0x" + String.format(Locale.US, "%02X", btr0)
-                + " BTR1=0x" + String.format(Locale.US, "%02X", btr1));
+                + " BTR1=0x" + String.format(Locale.US, "%02X", btr1) + " ch" + ch);
 
         // 1. 波特率
-        byte[] p = sendCmd(ZlgCommands.buildBaud(CHANNEL, btr0, btr1), ZlgCommands.CMD_BAUD, 1000);
-        if (p == null) { Log.e(TAG, "baud cmd no/invalid response"); fileLog("init: cmd 0x03 BAUD no response"); return -1; }
-        fileLog("init: cmd 0x03 BAUD ok, resp len=" + p.length);
+        byte[] p = sendCmd(ZlgCommands.buildBaud(ch, btr0, btr1), ZlgCommands.CMD_BAUD, 1000);
+        if (p == null) { Log.e(TAG, "baud cmd no/invalid response"); fileLog("init: ch" + ch + " cmd 0x03 BAUD no response"); return -1; }
+        fileLog("init: ch" + ch + " cmd 0x03 BAUD ok, resp len=" + p.length);
 
         // 2. 验收滤波：acc_code=0 + acc_mask=0xFFFFFFFF 全通过
-        p = sendCmd(ZlgCommands.buildFilter(CHANNEL,
+        p = sendCmd(ZlgCommands.buildFilter(ch,
                 ZlgCommands.ACC_CODE_ALL, ZlgCommands.ACC_MASK_ALL),
                 ZlgCommands.CMD_FILTER, 1000);
-        if (p == null) { Log.e(TAG, "filter cmd no/invalid response"); fileLog("init: cmd 0x04 FILTER no response"); return -1; }
-        fileLog("init: cmd 0x04 FILTER ok, resp len=" + p.length);
+        if (p == null) { Log.e(TAG, "filter cmd no/invalid response"); fileLog("init: ch" + ch + " cmd 0x04 FILTER no response"); return -1; }
+        fileLog("init: ch" + ch + " cmd 0x04 FILTER ok, resp len=" + p.length);
 
         // 3. 查询链（信息类，保持与 ZCANPro 同序；失败不阻断）
         int[] queries = {ZlgCommands.CMD_INFO, ZlgCommands.CMD_STATUS,
                 ZlgCommands.CMD_ERRCNT, ZlgCommands.CMD_SERIAL, ZlgCommands.CMD_MODEL};
         for (int q : queries) {
-            byte[] r = sendCmd(ZlgCommands.buildQuery(q, CHANNEL), q, 200);
+            byte[] r = sendCmd(ZlgCommands.buildQuery(q, ch), q, 200);
             if (r == null) Log.w(TAG, "query 0x" + String.format(Locale.US, "%02X", q) + " no response");
         }
 
         // 4. StartCAN
-        p = sendCmd(ZlgCommands.buildStart(CHANNEL), ZlgCommands.CMD_START, 1000);
-        if (p == null) { Log.e(TAG, "start cmd no/invalid response"); fileLog("init: cmd 0x0E START no response"); return -1; }
-        fileLog("init: cmd 0x0E START ok, resp len=" + p.length);
+        p = sendCmd(ZlgCommands.buildStart(ch), ZlgCommands.CMD_START, 1000);
+        if (p == null) { Log.e(TAG, "start cmd no/invalid response"); fileLog("init: ch" + ch + " cmd 0x0E START no response"); return -1; }
+        fileLog("init: ch" + ch + " cmd 0x0E START ok, resp len=" + p.length);
 
-        // 清空 RX 端点残留
-        drain(epMsgIn, 50);
+        // 清空 RX 端点残留（仅通道 0 init 后执行一次即可）
+        if (ch == 0) drain(epMsgIn, 50);
         return 0;
     }
 
@@ -412,6 +427,9 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     @Override
     public boolean isOpened() { return opened; }
 
+    /** 双通道模式是否生效（ch1 init 成功；ZlgCanUsbcanII 专属扩展，不在 IPCANDevice 接口内） */
+    public boolean isDualChannel() { return dualChannel; }
+
     @Override
     public int close() {
         try {
@@ -421,11 +439,17 @@ public class ZlgCanUsbcanII implements IPCANDevice {
             receiverRegistered = false;
         }
 
-        // ResetCAN + Close（ZCANPro 关闭会话实证同序）
+        // ResetCAN + Close（ZCANPro 关闭会话实证同序；双通道时 ch1 先于 ch0 关闭）
         if (conn != null && epCmdOut != null && opened) {
             try {
-                byte[] rst = ZlgCommands.buildReset(CHANNEL, false);
-                byte[] cls = ZlgCommands.buildReset(CHANNEL, true);
+                byte[] rst = ZlgCommands.buildReset(TX_CHANNEL, false);
+                byte[] cls = ZlgCommands.buildReset(TX_CHANNEL, true);
+                if (dualChannel) {
+                    byte[] rst1 = ZlgCommands.buildReset(1, false);
+                    byte[] cls1 = ZlgCommands.buildReset(1, true);
+                    conn.bulkTransfer(epCmdOut, rst1, rst1.length, 200);
+                    conn.bulkTransfer(epCmdOut, cls1, cls1.length, 200);
+                }
                 conn.bulkTransfer(epCmdOut, rst, rst.length, 200);
                 conn.bulkTransfer(epCmdOut, cls, cls.length, 200);
             } catch (Exception e) {
@@ -451,6 +475,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         epMsgOut = null;
         epMsgIn = null;
         opened = false;
+        dualChannel = false;
         rxStream.clear();
         synchronized (this) { rxQueue.clear(); }
 
@@ -464,7 +489,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
     public int write(CANFrame frame) {
         if (!opened || conn == null || epMsgOut == null) { Log.e(TAG, "not opened"); return -1; }
 
-        byte[] pkt = ZlgFrameCodec.encodeTx(frame, CHANNEL);
+        byte[] pkt = ZlgFrameCodec.encodeTx(frame, TX_CHANNEL);
         int w = conn.bulkTransfer(epMsgOut, pkt, pkt.length, 1000);
         if (w < 0) { Log.e(TAG, "write failed: " + w); return -1; }
 
@@ -544,6 +569,7 @@ public class ZlgCanUsbcanII implements IPCANDevice {
         dst.dlc = src.dlc;
         dst.data = src.data;
         dst.timestampUs = src.timestampUs;
+        dst.channel = src.channel;
     }
 
     @Override

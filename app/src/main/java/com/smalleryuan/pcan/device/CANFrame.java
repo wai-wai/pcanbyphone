@@ -12,6 +12,8 @@ public class CANFrame {
     public int dlc;
     public byte[] data;
     public long timestampUs;  // 微秒
+    /** 来源/目标通道（多通道设备：USBCAN-II ch0/ch1；单通道设备恒 0） */
+    public int channel;
 
     public CANFrame() {
         this.data = new byte[8];
@@ -55,6 +57,7 @@ public class CANFrame {
             System.arraycopy(this.data, 0, c.data, 0, this.data.length);
         }
         c.timestampUs = this.timestampUs;
+        c.channel = this.channel;
         return c;
     }
 }

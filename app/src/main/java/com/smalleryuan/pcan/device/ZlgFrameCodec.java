@@ -86,8 +86,7 @@ public final class ZlgFrameCodec {
         boolean isExt = (flags & FLAG_EXT) != 0;
         boolean isRtr = (flags & FLAG_RTR) != 0;
         int dlc = dlcOf(flags);
-        // 通道号 = channelOf(flags)（0-3），CANFrame 暂无字段承载，
-        // 双通道同总线时的去重策略留给上层
+        int ch = channelOf(flags);
 
         int rawId = (buf[7] & 0xFF)
                 | (buf[8] & 0xFF) << 8
@@ -110,6 +109,7 @@ public final class ZlgFrameCodec {
             System.arraycopy(buf, 11, f.data, 0, dlc);
         }
         f.timestampUs = tick * TICK_US;
+        f.channel = ch;
         return f;
     }
 }
