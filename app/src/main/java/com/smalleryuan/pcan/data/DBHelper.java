@@ -158,6 +158,7 @@ public class DBHelper {
         public int dlc;
         public String dataStr;
         public String type;
+        public int channel;
 
         public LogRecord(LogRecordEntity entity) {
             this.timestamp = entity.timestamp;
@@ -168,6 +169,7 @@ public class DBHelper {
             this.dlc = entity.dlc;
             this.dataStr = entity.dataStr;
             this.type = entity.type;
+            this.channel = entity.channel;
         }
     }
 }

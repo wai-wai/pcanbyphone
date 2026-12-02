@@ -41,15 +41,23 @@ public final class TraceFileCodec {
         public final boolean isTx;
         public final int dlc;
         public final byte[] data;
+        /** 来源通道（GVRET CSV 经 Bus 列承载；.trc V1.1 无通道概念恒 0） */
+        public int channel;
 
         public ReplayFrame(long timestampUs, int frameId, boolean isExtended,
                            boolean isTx, int dlc, byte[] data) {
+            this(timestampUs, frameId, isExtended, isTx, dlc, data, 0);
+        }
+
+        public ReplayFrame(long timestampUs, int frameId, boolean isExtended,
+                           boolean isTx, int dlc, byte[] data, int channel) {
             this.timestampUs = timestampUs;
             this.frameId = frameId;
             this.isExtended = isExtended;
             this.isTx = isTx;
             this.dlc = dlc;
             this.data = data;
+            this.channel = channel;
         }
     }
 
@@ -126,6 +134,9 @@ public final class TraceFileCodec {
                 boolean isTx = type == 1;
                 int dlc = Integer.parseInt(tok[3].trim());
                 int id = (int) Long.parseLong(tok[4].trim(), 16);
+                // Bus 列（tok[2]）：标准 GVRET 语义为总线号，本 App 用于承载来源通道
+                int channel = 0;
+                try { channel = Integer.parseInt(tok[2].trim()); } catch (NumberFormatException ignored) {}
                 byte[] data = new byte[Math.max(0, dlc)];
                 if (tok.length > 5) {
                     String[] bs = tok[5].trim().split("\\s+");
@@ -134,7 +145,7 @@ public final class TraceFileCodec {
                     }
                 }
                 boolean ext = id > 0x7FF;
-                out.add(new ReplayFrame((long) (sec * 1_000_000.0), id, ext, isTx, dlc, data));
+                out.add(new ReplayFrame((long) (sec * 1_000_000.0), id, ext, isTx, dlc, data, channel));
             } catch (NumberFormatException ignored) {
             }
         }
@@ -181,8 +192,9 @@ public final class TraceFileCodec {
                 }
                 w.write(sb.toString().trim());
             } else {
+                // GVRET Bus 列承载来源通道（标准语义为总线号，SavvyCAN 兼容）
                 StringBuilder sb = new StringBuilder();
-                sb.append(String.format(Locale.ROOT, "%.6f,%d,0,%d,%X,", sec, f.isTx ? 1 : 0, f.dlc, f.frameId));
+                sb.append(String.format(Locale.ROOT, "%.6f,%d,%d,%d,%X,", sec, f.isTx ? 1 : 0, f.channel, f.dlc, f.frameId));
                 for (int i = 0; i < f.dlc && i < f.data.length; i++) {
                     if (i > 0) sb.append(' ');
                     sb.append(String.format(Locale.ROOT, "%02X", f.data[i]));

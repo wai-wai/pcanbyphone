@@ -1241,7 +1241,7 @@ public class MainActivity extends AppCompatActivity {
                 logManagerController.handleReplayUri(data.getData(),
                         f -> monitorRx.onFrameReceived(f.frameId, f.isExtended, f.dlc, f.data,
                                 sessionStartTime * 1000L + f.timestampUs,
-                                filterPanel.matchesFilter(f.frameId), 0));
+                                filterPanel.matchesFilter(f.frameId), f.channel));
             }
         }
     }

@@ -206,7 +206,7 @@ public class LogManagerController {
         boolean tx = "TX".equalsIgnoreCase(r.type);
         long tsUs = (r.timestamp - baseMs) * 1000L;
         return new com.smalleryuan.pcan.util.TraceFileCodec.ReplayFrame(
-                tsUs, r.frameId, r.isExtended, tx, dlc, data);
+                tsUs, r.frameId, r.isExtended, tx, dlc, data, r.channel);
     }
 
     private static byte[] parseHexBytes(String s) {

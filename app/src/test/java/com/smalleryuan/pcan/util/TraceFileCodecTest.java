@@ -2,6 +2,7 @@ package com.smalleryuan.pcan.util;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import com.smalleryuan.pcan.util.TraceFileCodec;
@@ -141,5 +142,53 @@ public class TraceFileCodecTest {
         assertEquals(1_500_000, out.get(1).timestampUs, 1000); // 相对间隔 1.5s
         assertEquals(0x7DF, out.get(1).frameId);
         assertTrue(out.get(1).isTx);
+    }
+
+    @Test
+    public void gvret_channelRoundTrip_busColumn() throws IOException {
+        // 通道经 Bus 列承载（标准 GVRET 语义为总线号，SavvyCAN 兼容）
+        List<TraceFileCodec.ReplayFrame> src = new java.util.ArrayList<>();
+        src.add(new TraceFileCodec.ReplayFrame(0, 0x18E8F001, true, false, 8,
+                new byte[]{0, (byte) 0xFF, (byte) 0xEC, (byte) 0xFE, 0, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF}, 0));
+        src.add(new TraceFileCodec.ReplayFrame(100_000, 0x15A, false, false, 8,
+                new byte[8], 1));
+
+        StringWriter sw = new StringWriter();
+        try (BufferedWriter w = new BufferedWriter(sw)) {
+            TraceFileCodec.TraceWriter tw = new TraceFileCodec.TraceWriter(w,
+                    TraceFileCodec.TraceWriter.FORMAT_GVRET_CSV);
+            for (TraceFileCodec.ReplayFrame f : src) tw.append(f);
+        }
+        // 导出文本：ch1 帧的 Bus 列应为 1
+        String csv = sw.toString();
+        String ch1Line = null;
+        for (String line : csv.split("\n")) {
+            if (line.contains("15A,")) ch1Line = line;
+        }
+        assertNotNull(ch1Line);
+        assertTrue("Bus 列应为 1: " + ch1Line, ch1Line.trim().split(",")[2].equals("1"));
+
+        // 回读：通道还原
+        List<TraceFileCodec.ReplayFrame> back = TraceFileCodec.parseGvretCsv(
+                new BufferedReader(new StringReader(csv)));
+        assertEquals(2, back.size());
+        assertEquals(0, back.get(0).channel);
+        assertEquals(1, back.get(1).channel);
+    }
+
+    @Test
+    public void trc_channelAlwaysZero_legacyFormat() throws IOException {
+        // .trc V1.1 无通道概念：导出恒 0，解析亦 0
+        StringWriter sw = new StringWriter();
+        try (BufferedWriter w = new BufferedWriter(sw)) {
+            TraceFileCodec.TraceWriter tw = new TraceFileCodec.TraceWriter(w,
+                    TraceFileCodec.TraceWriter.FORMAT_TRC);
+            tw.append(new TraceFileCodec.ReplayFrame(0, 0x123, false, false, 1,
+                    new byte[]{(byte) 0xAA}, 1));  // 导入带通道也忽略
+        }
+        List<TraceFileCodec.ReplayFrame> back = TraceFileCodec.parseTrc(
+                new BufferedReader(new StringReader(sw.toString())));
+        assertEquals(1, back.size());
+        assertEquals(0, back.get(0).channel);
     }
 }
