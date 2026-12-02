@@ -10,8 +10,8 @@ android {
         applicationId = "com.smalleryuan.pcan"
         minSdk = 24
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.5.1"
+        versionCode = 17
+        versionName = "1.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
