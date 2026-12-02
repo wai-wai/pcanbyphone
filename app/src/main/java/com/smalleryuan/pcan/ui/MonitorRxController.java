@@ -69,7 +69,7 @@ public class MonitorRxController {
 
     /** 合并模式节流刷新回调（mergedAdapter::updateItem） */
     public interface MergedDisplay {
-        void updateItem(int frameId, boolean isExtended, String type);
+        void updateItem(int frameId, boolean isExtended, String type, int channel);
     }
 
     /** 位图弹窗刷新转发 */
@@ -146,13 +146,15 @@ public class MonitorRxController {
             MergedDisplay display = mergedDisplay;
             if (display == null) return;
             for (String key : updates) {
-                String[] parts = key.split("_", 3);
-                if (parts.length < 3) continue;
+                // key 格式：frameId_EXT|STD_RX_C<ch>（MergedItem.makeKey）
+                String[] parts = key.split("_");
+                if (parts.length < 4) continue;
                 try {
                     int frameId = Integer.parseInt(parts[0]);
                     boolean isExtended = "EXT".equals(parts[1]);
                     String type = parts[2];
-                    display.updateItem(frameId, isExtended, type);
+                    int ch = Integer.parseInt(parts[3].startsWith("C") ? parts[3].substring(1) : "0");
+                    display.updateItem(frameId, isExtended, type, ch);
                 } catch (NumberFormatException ignored) {}
             }
         }
@@ -267,11 +269,12 @@ public class MonitorRxController {
     /**
      * RX 帧处理入口（原 MainActivity.processReceivedFrame，RX 线程/回放线程调用）。
      * @param passesFilter 显示层过滤结果（只影响实时显示，统计/入库/曲线/差异分析全帧生效）
+     * @param channel 来源通道（多通道设备 USBCAN-II ch0/ch1；单通道/回放/注入恒 0）
      */
     public void onFrameReceived(int fId, boolean fExt, int fDlc, byte[] fData, long timestampUs,
-                                boolean passesFilter) {
+                                boolean passesFilter, int channel) {
         long nowMs = System.currentTimeMillis();
-        String tsKey = fId + "_" + (fExt ? "EXT" : "STD") + "_RX";
+        String tsKey = fId + "_" + (fExt ? "EXT" : "STD") + "_C" + channel + "_RX";
 
         FrameStats stats = computeRxInterval(tsKey, timestampUs);
         int curCount = stats.count;
@@ -295,6 +298,7 @@ public class MonitorRxController {
         entity.interval = intervalUs;
         entity.isStale = false;
         entity.isMerged = mergeModeEnabled;
+        entity.channel = channel;
         entity.createdAt = nowMs;
 
         // 全帧入库：被过滤的帧也写数据库（导出/历史可查完整数据），只是不进实时显示
@@ -316,7 +320,7 @@ public class MonitorRxController {
         if (mergeModeEnabled) {
             final String finalDataStr = dataStr;
             uiScheduler.post(() -> upsertMergedItem(fId, fExt, "RX",
-                    curCount, intervalUs, nowMs, fDlc, safeData, finalDataStr));
+                    curCount, intervalUs, nowMs, fDlc, safeData, finalDataStr, channel));
         }
 
         // 写入非合并模式环形缓冲
@@ -398,7 +402,7 @@ public class MonitorRxController {
                 if (mergeModeEnabled) {
                     final LogRecordEntity f = tpEntity;
                     uiScheduler.post(() -> upsertMergedItem(f.frameId, true, "RX",
-                            1, 0, nowMs, f.dlc, f.data, f.dataStr));
+                            1, 0, nowMs, f.dlc, f.data, f.dataStr, f.channel));
                 } else {
                     liveSink.accept(tpEntity);
                 }
@@ -468,8 +472,8 @@ public class MonitorRxController {
      */
     public void upsertMergedItem(int frameId, boolean isExtended, String type,
                                  int count, long intervalUs, long nowMs,
-                                 int dlc, byte[] data, String dataStr) {
-        String mergedKey = MergedItem.makeKey(frameId, isExtended, type);
+                                 int dlc, byte[] data, String dataStr, int channel) {
+        String mergedKey = MergedItem.makeKey(frameId, isExtended, type, channel);
         MergedItem merged = mergedItems.get(mergedKey);
         boolean isNewItem = (merged == null);
         if (merged == null) {
@@ -477,6 +481,7 @@ public class MonitorRxController {
             merged.frameId = frameId;
             merged.isExtended = isExtended;
             merged.type = type;
+            merged.channel = channel;
             merged.count = 0;
         }
         merged.count = count;

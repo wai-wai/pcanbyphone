@@ -184,7 +184,8 @@ public class LogPagedAdapter extends PagingDataAdapter<LogRecordEntity, LogPaged
         holder.tvType.setTextColor(context.getColor(textColor));
         holder.tvType.setBackgroundResource(bgResId);
 
-        holder.tvId.setText(formatId(item.frameId, item.isExtended));
+        holder.tvId.setText(formatId(item.frameId, item.isExtended)
+                + com.smalleryuan.pcan.entity.MergedItem.channelSuffix(item.channel));
         holder.tvFrameType.setText(item.isExtended ? "EXT" : "STD");
         holder.tvDlc.setText("LEN:" + item.dlc);
         holder.tvData.setText(item.dataStr);

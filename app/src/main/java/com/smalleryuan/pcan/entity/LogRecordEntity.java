@@ -54,6 +54,10 @@ public class LogRecordEntity {
     @ColumnInfo(name = "is_merged")
     public boolean isMerged;
 
+    /** 来源/目标通道（多通道设备：USBCAN-II ch0/ch1；单通道设备恒 0） */
+    @ColumnInfo(name = "channel")
+    public int channel;
+
     @Ignore
     public int tempId; // UI 层临时 ID，不存入数据库，用于 DiffUtil 区分不同帧
 }

@@ -824,7 +824,7 @@ public class MainActivity extends AppCompatActivity {
             final byte[] finalData = finalDataCopy != null ? finalDataCopy : new byte[0];
             uiHandler.post(() -> monitorRx.upsertMergedItem(finalFrameId, finalIsExtended, "TX",
                     finalCurCount, finalIntervalUs, nowMs,
-                    Math.min(finalDataLen, 8), finalData, null));
+                    Math.min(finalDataLen, 8), finalData, null, 0));
         }
 
         LogRecordEntity entity = new LogRecordEntity();
@@ -885,7 +885,7 @@ public class MainActivity extends AppCompatActivity {
                     final long tsBase = System.currentTimeMillis() * 1000;
                     injector.execute(() -> {
                         for (int i = 0; i < count; i++) {
-                            monitorRx.onFrameReceived(id, ext, dlc, data, tsBase + i * intervalMs * 1000, true);
+                            monitorRx.onFrameReceived(id, ext, dlc, data, tsBase + i * intervalMs * 1000, true, 0);
                             if (intervalMs > 0) {
                                 try {
                                     Thread.sleep(intervalMs);
@@ -1241,7 +1241,7 @@ public class MainActivity extends AppCompatActivity {
                 logManagerController.handleReplayUri(data.getData(),
                         f -> monitorRx.onFrameReceived(f.frameId, f.isExtended, f.dlc, f.data,
                                 sessionStartTime * 1000L + f.timestampUs,
-                                filterPanel.matchesFilter(f.frameId)));
+                                filterPanel.matchesFilter(f.frameId), 0));
             }
         }
     }
@@ -1410,7 +1410,7 @@ public class MainActivity extends AppCompatActivity {
                         } else {
                             fData = null;
                         }
-                        monitorRx.onFrameReceived(fId, fExt, fDlc, fData, frame.timestampUs, passesFilter);
+                        monitorRx.onFrameReceived(fId, fExt, fDlc, fData, frame.timestampUs, passesFilter, frame.channel);
                     } else {
                         // 没收到帧，退出内层循环，等待下一轮
                         break;

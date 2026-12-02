@@ -125,7 +125,8 @@ public class LiveListAdapter extends RecyclerView.Adapter<LiveListAdapter.LogVie
         holder.tvType.setTextColor(context.getColor(textColor));
         holder.tvType.setBackgroundResource(bgResId);
 
-        holder.tvId.setText(formatId(item.frameId, item.isExtended, showJ1939));
+        holder.tvId.setText(formatId(item.frameId, item.isExtended, showJ1939)
+                + com.smalleryuan.pcan.entity.MergedItem.channelSuffix(item.channel));
         holder.tvFrameType.setText(item.isExtended ? "EXT" : "STD");
         holder.tvDlc.setText("LEN:" + item.dlc);
         holder.tvData.setText(formatData(item.frameId, item.isExtended, item.dataStr));

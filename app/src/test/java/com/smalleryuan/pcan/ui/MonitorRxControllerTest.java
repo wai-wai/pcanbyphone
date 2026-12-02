@@ -49,8 +49,8 @@ public class MonitorRxControllerTest {
 
     static class RecordingDisplay implements MonitorRxController.MergedDisplay {
         final List<String> updates = new ArrayList<>();
-        @Override public void updateItem(int frameId, boolean isExtended, String type) {
-            updates.add(frameId + "_" + isExtended + "_" + type);
+        @Override public void updateItem(int frameId, boolean isExtended, String type, int channel) {
+            updates.add(frameId + "_" + isExtended + "_" + type + "_C" + channel);
         }
     }
 
@@ -189,7 +189,7 @@ public class MonitorRxControllerTest {
     public void upsertNewItemPublishesImmediately() {
         controller.setMergeModeEnabled(true);
         controller.upsertMergedItem(0x100, true, "RX", 1, 0, 1000L, 8,
-                new byte[]{1}, "01");
+                new byte[]{1}, "01", 0);
         assertEquals(1, published.size());
         List<MergedItem> items = published.get(published.size() - 1);
         assertEquals(1, items.size());
@@ -202,16 +202,16 @@ public class MonitorRxControllerTest {
     public void upsertExistingItemThrottlesUpdate() {
         controller.setMergeModeEnabled(true);
         controller.upsertMergedItem(0x100, true, "RX", 1, 0, 1000L, 8,
-                new byte[]{1}, "01");
+                new byte[]{1}, "01", 0);
         controller.upsertMergedItem(0x100, true, "RX", 2, 100, 2000L, 8,
-                new byte[]{2}, "02");
+                new byte[]{2}, "02", 0);
         // 已有条目走节流：注册了 postDelayed 任务，列表不立即发布
         assertEquals(1, scheduler.delayed.size());
         assertEquals(1, published.size());
         // 执行节流任务 → MergedDisplay 收到一次 updateItem
         scheduler.delayed.get(0).run();
         assertEquals(1, display.updates.size());
-        assertEquals("256_true_RX", display.updates.get(0));
+        assertEquals("256_true_RX_C0", display.updates.get(0));
         // LiveData 不重复发布（新条目才发布）
         assertEquals(1, published.size());
     }
@@ -219,11 +219,23 @@ public class MonitorRxControllerTest {
     @Test
     public void clearMergedResetsAggregation() {
         controller.setMergeModeEnabled(true);
-        controller.upsertMergedItem(0x100, true, "RX", 1, 0, 1000L, 8, new byte[]{1}, "01");
+        controller.upsertMergedItem(0x100, true, "RX", 1, 0, 1000L, 8, new byte[]{1}, "01", 0);
         controller.clearMerged();
         List<MergedItem> last = published.get(published.size() - 1);
         assertTrue(last.isEmpty());
         assertTrue(controller.isMergedEmpty());
+    }
+
+    @Test
+    public void upsertSameIdDifferentChannelsSeparated() {
+        // 双通道：同 ID 跨通道在合并模式分行聚合
+        controller.setMergeModeEnabled(true);
+        controller.upsertMergedItem(0x100, true, "RX", 1, 0, 1000L, 8, new byte[]{1}, "01", 0);
+        controller.upsertMergedItem(0x100, true, "RX", 1, 0, 1000L, 8, new byte[]{2}, "02", 1);
+        List<MergedItem> last = published.get(published.size() - 1);
+        assertEquals(2, last.size());
+        assertEquals(0, last.get(0).channel);
+        assertEquals(1, last.get(1).channel);
     }
 
     // ---------------- RX 主链端到端 ----------------
@@ -231,7 +243,7 @@ public class MonitorRxControllerTest {
     @Test
     public void onFrameReceivedUnfilteredPaths() {
         // passesFilter=false：统计/入库/曲线/差异分析全帧生效，显示层跳过
-        controller.onFrameReceived(0x100, true, 8, new byte[]{1, 2, 3}, 1000L, false);
+        controller.onFrameReceived(0x100, true, 8, new byte[]{1, 2, 3}, 1000L, false, 0);
         assertEquals(0, sink.items.size());           // 不进实时列表
         assertEquals(1, tempIds.get());               // 但 entity 已构建并入库缓冲
         controller.flushInsertBuffer();
@@ -243,6 +255,7 @@ public class MonitorRxControllerTest {
         assertEquals("RX", e.type);
         assertEquals("01 02 03", e.dataStr);
         assertEquals(1, e.count);
+        assertEquals(0, e.channel);
         // 差异分析已统计（全帧计入）
         assertEquals(1, analyzer.getIdCount());
         assertEquals(1, analyzer.getTotalFrames());
@@ -251,7 +264,7 @@ public class MonitorRxControllerTest {
     @Test
     public void onFrameReceivedDisplayPath() {
         // passesFilter=true：进实时列表；合并模式关闭不触发 upsert
-        controller.onFrameReceived(0x100, true, 8, new byte[]{(byte) 0xAA}, 1000L, true);
+        controller.onFrameReceived(0x100, true, 8, new byte[]{(byte) 0xAA}, 1000L, true, 0);
         assertEquals(1, sink.items.size());
         assertEquals(0, scheduler.delayed.size());
         assertEquals("AA", sink.items.get(0).dataStr);
@@ -260,18 +273,21 @@ public class MonitorRxControllerTest {
     @Test
     public void onFrameReceivedMergedModePostsUpsert() {
         controller.setMergeModeEnabled(true);
-        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 1000L, true);
+        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 1000L, true, 1);
         // 合并模式：仍进环形缓冲 + post upsert（SyncScheduler 直接执行）
         assertEquals(1, sink.items.size());
         assertEquals(1, published.get(published.size() - 1).size());
+        // 来源通道写入 entity 与 MergedItem
+        assertEquals(1, sink.items.get(0).channel);
+        assertEquals(1, published.get(published.size() - 1).get(0).channel);
     }
 
     @Test
     public void onFrameReceivedBitmapRefreshOnlyWhenActive() {
-        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 1000L, true);
+        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 1000L, true, 0);
         assertEquals(0, bitmap.refreshed.size());     // 弹窗未打开：跳过，避免消息洪泛
         bitmap.active = true;
-        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 2000L, true);
+        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 2000L, true, 0);
         assertEquals(1, bitmap.refreshed.size());
         assertEquals("256_RX", bitmap.refreshed.get(0));
     }
@@ -281,7 +297,7 @@ public class MonitorRxControllerTest {
         controller.setShowJ1939(false);
         // DM1 帧（PGN 0xFECA）在未勾选 J1939 时不分发、不炸
         controller.onFrameReceived(0xFECAFE, true, 8,
-                new byte[]{4, 1, (byte) 0x84, (byte) 0xF0, 0x1B, 0, 0, 0}, 1000L, true);
+                new byte[]{4, 1, (byte) 0x84, (byte) 0xF0, 0x1B, 0, 0, 0}, 1000L, true, 0);
         assertEquals(1, sink.items.size());
         assertEquals(0, sender.sentCounts.size());
     }
@@ -289,10 +305,10 @@ public class MonitorRxControllerTest {
     @Test
     public void curveHubReceivesFramesWithDbc() {
         // 无 DBC 定义时不预记录原始帧（hasDbc=false）
-        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 1000L, true);
+        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 1000L, true, 0);
         // 有订阅通道时正常写入（无 DBC 信号解码会静默跳过，不炸）
         CurveDataHub.getInstance().subscribe(0x100, new ArrayList<>());
-        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 2000L, true);
+        controller.onFrameReceived(0x100, true, 8, new byte[]{1}, 2000L, true, 0);
         assertTrue(true);
     }
 }

@@ -33,10 +33,11 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
      * @param type 类型 (RX/TX)
      * @return 是否找到并更新了该帧
      */
-    public boolean updateItem(int frameId, boolean isExtended, String type) {
+    public boolean updateItem(int frameId, boolean isExtended, String type, int channel) {
         for (int i = 0; i < items.size(); i++) {
             MergedItem item = items.get(i);
-            if (item.frameId == frameId && item.isExtended == isExtended && item.type.equals(type)) {
+            if (item.frameId == frameId && item.isExtended == isExtended
+                    && item.type.equals(type) && item.channel == channel) {
                 notifyItemChanged(i, "update");
                 return true;
             }
@@ -111,7 +112,8 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
         holder.tvType.setTextColor(context.getColor(textColor));
         holder.tvType.setBackgroundResource(bgResId);
 
-        holder.tvId.setText(formatId(item.frameId, item.isExtended));
+        holder.tvId.setText(formatId(item.frameId, item.isExtended)
+                + com.smalleryuan.pcan.entity.MergedItem.channelSuffix(item.channel));
         holder.tvFrameType.setText(item.isExtended ? "EXT" : "STD");
         holder.tvDlc.setText("LEN:" + item.dlc);
         holder.tvData.setText(formatData(item.frameId, item.isExtended, item.dataStr));
@@ -148,7 +150,8 @@ public class MergedAdapter extends RecyclerView.Adapter<MergedAdapter.MergedView
                 MergedItem newItem = newItems.get(newItemPosition);
                 return oldItem.frameId == newItem.frameId
                         && oldItem.isExtended == newItem.isExtended
-                        && oldItem.type.equals(newItem.type);
+                        && oldItem.type.equals(newItem.type)
+                        && oldItem.channel == newItem.channel;
             }
 
             @Override
